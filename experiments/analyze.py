@@ -43,6 +43,33 @@ def classify_failure(row: pd.Series, traces_dir: Path) -> str:
     return "loop" if calls and max(calls.values()) > 3 else "stall_max_steps"
 
 
+def summarize_fault_exposure(df: pd.DataFrame) -> pd.DataFrame:
+    """faults_injected > 0 (hata tetiklenen) ve == 0 (tetiklenmeyen) koşuları ayırır."""
+    work = df.copy()
+    if "faults_injected" not in work.columns:
+        work["faults_injected"] = 0
+    work["faults_injected"] = work["faults_injected"].fillna(0).astype(int)
+    work["fault_exposure"] = work["faults_injected"].apply(
+        lambda n: "fault_triggered" if n > 0 else "no_fault_triggered"
+    )
+    exposure = (
+        work.groupby(["fault", "condition", "fault_exposure"])
+        .agg(
+            runs=("success", "size"),
+            success=("success", "sum"),
+            avg_faults=("faults_injected", "mean"),
+            steps=("steps", "mean"),
+            wall_s=("wall_s", "mean"),
+        )
+        .reset_index()
+    )
+    exposure["rate"] = exposure["success"] / exposure["runs"]
+    exposure[["ci_lo", "ci_hi"]] = exposure.apply(
+        lambda r: pd.Series(wilson(r["success"], r["runs"])), axis=1
+    )
+    return exposure
+
+
 def analyze_csv(
     csv_path: Path | str,
     out_dir: Path | str = "analysis",
@@ -54,11 +81,23 @@ def analyze_csv(
     t_dir = Path(traces_dir) if traces_dir else csv_path.parent / "traces"
 
     df = pd.read_csv(csv_path)
+    if "faults_injected" not in df.columns:
+        df["faults_injected"] = 0
+    df["faults_injected"] = df["faults_injected"].fillna(0).astype(int)
+    df["fault_triggered"] = (df["faults_injected"] > 0).astype(int)
+    df["fault_triggered_success"] = ((df["faults_injected"] > 0) & (df["success"] == 1)).astype(int)
+    df["no_fault_triggered"] = (df["faults_injected"] == 0).astype(int)
+    df["no_fault_triggered_success"] = ((df["faults_injected"] == 0) & (df["success"] == 1)).astype(int)
+
     summary = (
         df.groupby(["fault", "condition"])
         .agg(
             runs=("success", "size"),
             success=("success", "sum"),
+            fault_triggered_runs=("fault_triggered", "sum"),
+            fault_triggered_success=("fault_triggered_success", "sum"),
+            no_fault_triggered_runs=("no_fault_triggered", "sum"),
+            no_fault_triggered_success=("no_fault_triggered_success", "sum"),
             steps=("steps", "mean"),
             prompt_tok=("prompt_tokens", "mean"),
             comp_tok=("completion_tokens", "mean"),
@@ -67,10 +106,29 @@ def analyze_csv(
         .reset_index()
     )
     summary["rate"] = summary["success"] / summary["runs"]
+    summary["fault_triggered_rate"] = summary.apply(
+        lambda r: (
+            r["fault_triggered_success"] / r["fault_triggered_runs"]
+            if r["fault_triggered_runs"] > 0
+            else float("nan")
+        ),
+        axis=1,
+    )
+    summary["no_fault_triggered_rate"] = summary.apply(
+        lambda r: (
+            r["no_fault_triggered_success"] / r["no_fault_triggered_runs"]
+            if r["no_fault_triggered_runs"] > 0
+            else float("nan")
+        ),
+        axis=1,
+    )
     summary[["ci_lo", "ci_hi"]] = summary.apply(
         lambda r: pd.Series(wilson(r["success"], r["runs"])), axis=1
     )
     summary.round(3).to_csv(out_dir / "summary_by_fault_condition.csv", index=False)
+
+    exposure = summarize_fault_exposure(df)
+    exposure.round(3).to_csv(out_dir / "summary_by_fault_exposure.csv", index=False)
 
     pivot = summary.pivot(index="fault", columns="condition", values="rate")
     ax = pivot.plot(kind="bar", figsize=(9, 5))
@@ -111,8 +169,13 @@ def analyze_csv(
 
 def main() -> None:
     csv_path = sys.argv[1] if len(sys.argv) > 1 else "experiments/results/ablation.csv"
-    summary, tax = analyze_csv(csv_path)
+    out_dir = sys.argv[2] if len(sys.argv) > 2 else "analysis"
+    summary, tax = analyze_csv(csv_path, out_dir=out_dir)
     print(summary.round(3).to_string(index=False))
+    exp_path = Path(out_dir) / "summary_by_fault_exposure.csv"
+    if exp_path.exists():
+        print("\nHata maruziyetine göre özet (fault_triggered vs no_fault_triggered):")
+        print(pd.read_csv(exp_path).round(3).to_string(index=False))
     if not tax.empty:
         print("\nHata taksonomisi:")
         print(tax.to_string())

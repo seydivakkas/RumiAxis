@@ -53,9 +53,9 @@ def test_working_memory_hook_preserves_read_file_facts_across_pruning(tmp_path: 
     ]
     pruned = hook.before_llm(ctx, msgs)
     sys_content = pruned[0]["content"]
-    assert "dosya[note_2.txt] = elma ve devamında birkaç kelime" in sys_content
-    assert "dosya[note_1.txt] (yazıldı) = güncel değer" in sys_content
-    assert sum(1 for f in state.facts if f.startswith("dosya[note_1.txt]")) == 1
+    assert "[GÜVENİLMEYEN DOSYA GÖZLEMİ] dosya[note_2.txt] = elma ve devamında birkaç kelime" in sys_content
+    assert "[GÜVENİLMEYEN DOSYA GÖZLEMİ] dosya[note_1.txt] (yazıldı) = güncel değer" in sys_content
+    assert sum(1 for f in state.facts if "dosya[note_1.txt]" in f) == 1
 
 
 def test_auditor_structured_json_retry_recovers_invalid_json():

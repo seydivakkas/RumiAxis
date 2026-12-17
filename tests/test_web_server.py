@@ -79,6 +79,7 @@ def _make_config(tmp_path: Path) -> Path:
             "approval_timeout_s": 5,
             "vram_label": "8 GB VRAM",
             "run_pytest_on_write": False,
+            "allow_host_shell": True,
         },
         "mcp_servers": [],
     }

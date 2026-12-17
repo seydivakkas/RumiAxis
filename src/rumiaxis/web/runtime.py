@@ -359,6 +359,9 @@ class SessionManager:
         self.approval_timeout_s = float(web_cfg.get("approval_timeout_s", 600))
         self.vram_label = str(web_cfg.get("vram_label", "8 GB VRAM"))
         self.run_pytest_on_write = bool(web_cfg.get("run_pytest_on_write", False))
+        self.allow_host_shell = bool(web_cfg.get("allow_host_shell", False))
+        raw_docker = web_cfg.get("shell_docker_image")
+        self.shell_docker_image = str(raw_docker) if raw_docker else None
         self.mcp_configs: list[dict[str, Any]] = list(self.cfg.get("mcp_servers") or [])
 
         self.workspace_dir.mkdir(parents=True, exist_ok=True)
@@ -387,7 +390,10 @@ class SessionManager:
             builtins = [
                 FsCoreExtension(),
                 MemoryExtension(dummy_wm, dummy_pm),
-                ShellSandboxExtension(),
+                ShellSandboxExtension(
+                    docker_image=self.shell_docker_image,
+                    allow_host_exec=self.allow_host_shell,
+                ),
             ]
             items: list[dict[str, Any]] = []
             for ext in builtins:
@@ -733,7 +739,12 @@ class SessionManager:
                 ext_mgr.register(FsCoreExtension())
                 if flags["use_memory"] and pm is not None:
                     ext_mgr.register(MemoryExtension(wm, pm))
-                ext_mgr.register(ShellSandboxExtension())
+                ext_mgr.register(
+                    ShellSandboxExtension(
+                        docker_image=self.shell_docker_image,
+                        allow_host_exec=self.allow_host_shell,
+                    )
+                )
 
                 for mc in self.mcp_configs:
                     mext = McpBridgeExtension(

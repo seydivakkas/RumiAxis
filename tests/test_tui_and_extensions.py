@@ -26,7 +26,7 @@ def test_shell_sandbox_runs_in_workdir_and_respects_approval(tmp_path: Path):
     reg = ToolRegistry()
     mgr = ExtensionManager(ctx, reg)
     mgr.register(FsCoreExtension())
-    mgr.register(ShellSandboxExtension(always_active=True))
+    mgr.register(ShellSandboxExtension(always_active=True, allow_host_exec=True))
 
     # HeadlessBridge varsayılan olarak exec_or_external'ı onaylamaz -> permission_denied
     denied_llm = FakeLLM(

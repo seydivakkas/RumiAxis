@@ -16,13 +16,18 @@ _DENY_PATTERNS = (
 
 
 class ShellSandboxExtension:
-    """Mini-SWE-agent tarzı bağımsız subprocess (veya Docker) kabuk eklentisi.
+    """Docker veya açık izinli ana makine (host execution) kabuk eklentisi.
 
     always_active=False: 8K bağlamı korumak için yalnızca talep üzerine yüklenir.
+    docker_image verilmediğinde ana makine yürütmesi (host execution) varsayılan
+    olarak kapalıdır (allow_host_exec=False).
     """
 
     name = "shell_sandbox"
-    summary = "Workspace içinde izole kabuk komutu çalıştırır (risk: exec_or_external)."
+    summary = (
+        "Workspace içinde kabuk komutu çalıştırır: docker_image yoksa host execution "
+        "(varsayılan kapalı, risk: exec_or_external)."
+    )
     always_active = False
 
     def __init__(
@@ -31,11 +36,26 @@ class ShellSandboxExtension:
         max_output_chars: int = 4000,
         docker_image: str | None = None,
         always_active: bool = False,
+        allow_host_exec: bool = False,
     ) -> None:
         self.timeout_s = timeout_s
         self.max_output_chars = max_output_chars
         self.docker_image = docker_image
         self.always_active = always_active
+        self.allow_host_exec = allow_host_exec
+        if self.docker_image:
+            self.execution_mode = "docker_sandbox"
+            self.summary = (
+                f"Workspace içinde Docker ({self.docker_image}) ile izole kabuk "
+                "komutu çalıştırır (risk: exec_or_external)."
+            )
+        else:
+            self.execution_mode = "host_execution"
+            state_lbl = "etkin" if self.allow_host_exec else "varsayılan kapalı"
+            self.summary = (
+                f"Workspace içinde host execution kabuk komutu ({state_lbl}, "
+                "sandbox değil; risk: exec_or_external)."
+            )
 
     def _run_cmd(self, workdir: Path, command: str) -> str:
         lowered = command.strip().lower()
@@ -68,6 +88,11 @@ class ShellSandboxExtension:
                 timeout=self.timeout_s,
             )
         else:
+            if not self.allow_host_exec:
+                raise PermissionError(
+                    "Ana makine kabuk yürütmesi (host execution) varsayılan olarak kapalıdır. "
+                    "docker_image belirtin veya allow_host_exec=True ile açıkça etkinleştirin."
+                )
             if shutil.which("sh") is None:
                 proc = subprocess.run(
                     command,
@@ -98,13 +123,21 @@ class ShellSandboxExtension:
         def run_shell(command: str) -> str:
             return self._run_cmd(workdir, command)
 
+        desc = (
+            f"Workspace içinde Docker ({self.docker_image}) kabuk komutu çalıştır."
+            if self.docker_image
+            else "Workspace içinde host execution kabuk komutu çalıştır (sandbox değil; allow_host_exec gerektirir)."
+        )
         return [
             ToolSpec(
                 name="run_shell",
-                description="Workspace içinde bağımsız bir kabuk komutu çalıştır.",
+                description=desc,
                 parameters={
                     "properties": {
-                        "command": {"type": "string", "description": "Çalıştırılacak sh komutu"}
+                        "command": {
+                            "type": "string",
+                            "description": "Çalıştırılacak kabuk komutu",
+                        }
                     },
                     "required": ["command"],
                 },
@@ -117,4 +150,12 @@ class ShellSandboxExtension:
         return []
 
     def prompt_fragment(self) -> str:
-        return "run_shell her çağrıda workspace içinde bağımsız ve zaman aşımı sınırlı çalışır."
+        if self.docker_image:
+            return (
+                f"run_shell her çağrıda Docker ({self.docker_image}) konteynerinde "
+                "ağsız ve zaman aşımı sınırlı çalışır."
+            )
+        return (
+            "run_shell host execution modundadır (sandbox değildir, varsayılan kapalıdır); "
+            "yalnızca açık izin verildiğinde workspace içinde zaman aşımı sınırlı çalışır."
+        )

@@ -3,10 +3,14 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import shutil
+import subprocess
 import time
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from rumiaxis.core.extensions import ExtensionManager
 from rumiaxis.core.interfaces import LLMClient, RunContext
@@ -41,6 +45,8 @@ CONDITIONS = {
 
 FIELDS = [
     "run_id",
+    "model",
+    "think",
     "condition",
     "fault",
     "task",
@@ -58,6 +64,115 @@ FIELDS = [
     "audit_rejects",
     "escalations",
 ]
+
+
+def _slugify(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
+    return cleaned.strip("_") or "unknown"
+
+
+def make_run_id(
+    cond: str,
+    fault: str,
+    task_id: str,
+    seed: int,
+    model: str = "qwen3.5:4b",
+    think: bool = False,
+) -> str:
+    """Model ve think ayarını içeren, çakışmasız koşu kimliği üretir."""
+    model_slug = _slugify(model)
+    think_tag = "t1" if think else "t0"
+    return f"{cond}__{fault}__{task_id}__s{seed}__{model_slug}__{think_tag}"
+
+
+def enabled_hooks_for(cond: str) -> list[str]:
+    flags = CONDITIONS[cond]
+    names = ["fault_injector"]
+    if flags["use_recovery"]:
+        names.append("loop_guard")
+    if flags["use_auditor"]:
+        names.append("auditor")
+    if flags["use_recovery"]:
+        names.append("recovery")
+    if flags["use_memory"]:
+        names.extend(["working_memory", "checkpoint"])
+    names.append("tracer")
+    return names
+
+
+def _git_metadata() -> dict[str, Any]:
+    try:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        dirty = bool(
+            subprocess.check_output(
+                ["git", "status", "--porcelain"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+            ).strip()
+        )
+        return {"git_commit": commit, "git_dirty": dirty}
+    except Exception:
+        return {"git_commit": "unknown", "git_dirty": None}
+
+
+def write_manifest(
+    run_dir: Path,
+    *,
+    output_csv: Path,
+    model: str,
+    num_ctx: int,
+    temperature: float,
+    think: bool,
+    tasks: list[str],
+    conditions: list[str],
+    faults: list[str],
+    task_seeds: list[int],
+    fault_seeds: list[int],
+) -> Path:
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        **_git_metadata(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "model": model,
+        "num_ctx": num_ctx,
+        "temperature": temperature,
+        "think": bool(think),
+        "tasks": list(tasks),
+        "conditions": list(conditions),
+        "faults": list(faults),
+        "task_seeds": list(task_seeds),
+        "fault_seeds": list(fault_seeds),
+        "enabled_hooks_by_condition": {c: enabled_hooks_for(c) for c in conditions},
+        "output_csv": str(output_csv),
+        "run_dir": str(run_dir),
+    }
+    manifest_path = run_dir / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return manifest_path
+
+
+def _clean_run_artifacts(out_dir: Path, run_id: str) -> Path:
+    """Her koşu öncesinde çalışma klasörü, DB, oturum ve iz dosyasını sıfırlar."""
+    wdir = out_dir / "workspaces" / run_id
+    shutil.rmtree(wdir, ignore_errors=True)
+    wdir.mkdir(parents=True, exist_ok=True)
+
+    for rel in (
+        out_dir / "traces" / f"trace_{run_id}.jsonl",
+        out_dir / "sessions" / f"session_{run_id}.jsonl",
+        out_dir / "dbs" / f"{run_id}.db",
+        out_dir / "dbs" / f"{run_id}.db-wal",
+        out_dir / "dbs" / f"{run_id}.db-shm",
+    ):
+        if rel.exists():
+            rel.unlink()
+    return wdir
 
 
 def trace_stats(path: Path) -> Counter[str]:
@@ -81,11 +196,18 @@ def run_one(
     llm: LLMClient,
     out_dir: Path = Path("experiments/results"),
     backoff_base_s: float = 0.5,
+    model: str | None = None,
+    think: bool | None = None,
+    fault_seed: int | None = None,
 ) -> dict:
-    run_id = f"{cond}__{fault}__{task.id}__s{seed}"
-    wdir = out_dir / "workspaces" / run_id
-    shutil.rmtree(wdir, ignore_errors=True)
-    wdir.mkdir(parents=True, exist_ok=True)
+    eff_model = model if model is not None else str(getattr(llm, "model", "unknown"))
+    eff_think = bool(think if think is not None else getattr(llm, "think", False))
+    eff_fault_seed = seed if fault_seed is None else fault_seed
+
+    run_id = make_run_id(
+        cond, fault, task.id, seed, model=eff_model, think=eff_think
+    )
+    wdir = _clean_run_artifacts(out_dir, run_id)
     task.setup(wdir)
 
     flags = CONDITIONS[cond]
@@ -97,7 +219,7 @@ def run_one(
     tracer = TracerHook(out_dir=out_dir / "traces", run_id=run_id)
     session = SessionTree(path=out_dir / "sessions" / f"session_{run_id}.jsonl")
     ui = HeadlessBridge()
-    injector = FaultInjectorHook(PROFILES[fault], seed=seed)
+    injector = FaultInjectorHook(PROFILES[fault], seed=eff_fault_seed)
 
     hooks = [injector]
     store = pm = None
@@ -162,6 +284,8 @@ def run_one(
     stats = trace_stats(tracer.path)
     return {
         "run_id": run_id,
+        "model": eff_model,
+        "think": int(eff_think),
         "condition": cond,
         "fault": fault,
         "task": task.id,
@@ -181,6 +305,78 @@ def run_one(
     }
 
 
+def run_ablation_batch(
+    *,
+    conditions: list[str],
+    faults: list[str],
+    tasks: list[Task],
+    seeds: list[int],
+    llm: LLMClient,
+    out_csv: Path,
+    model: str,
+    think: bool,
+    num_ctx: int = 8192,
+    temperature: float = 0.2,
+    backoff_base_s: float = 0.5,
+) -> tuple[list[dict], Path]:
+    """Toplu ablasyon koşusunu yürütür, manifest.json yazar ve yeni koşulan satırları döndürür."""
+    run_dir = out_csv.parent
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = write_manifest(
+        run_dir,
+        output_csv=out_csv,
+        model=model,
+        num_ctx=num_ctx,
+        temperature=temperature,
+        think=think,
+        tasks=[t.id for t in tasks],
+        conditions=conditions,
+        faults=faults,
+        task_seeds=list(seeds),
+        fault_seeds=list(seeds),
+    )
+
+    done: set[str] = set()
+    if out_csv.exists():
+        with out_csv.open(encoding="utf-8") as fh:
+            done = {r["run_id"] for r in csv.DictReader(fh)}
+
+    new_file = not out_csv.exists()
+    executed_rows: list[dict] = []
+    with out_csv.open("a", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=FIELDS)
+        if new_file:
+            writer.writeheader()
+        for seed in seeds:
+            for fault in faults:
+                for cond in conditions:
+                    for task in tasks:
+                        rid = make_run_id(
+                            cond, fault, task.id, seed, model=model, think=think
+                        )
+                        if rid in done:
+                            continue
+                        row = run_one(
+                            cond,
+                            fault,
+                            task,
+                            seed,
+                            llm,
+                            out_dir=run_dir,
+                            backoff_base_s=backoff_base_s,
+                            model=model,
+                            think=think,
+                            fault_seed=seed,
+                        )
+                        writer.writerow(row)
+                        fh.flush()
+                        executed_rows.append(row)
+                        print(
+                            f"{rid} -> success={row['success']} status={row['status']} steps={row['steps']}"
+                        )
+    return executed_rows, manifest_path
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="RumiAxis ablasyon çalıştırıcısı")
     ap.add_argument("--conditions", nargs="+", default=list(CONDITIONS))
@@ -188,36 +384,43 @@ def main() -> None:
     ap.add_argument("--tasks", nargs="*", default=None)
     ap.add_argument("--seeds", type=int, default=2)
     ap.add_argument("--model", default="qwen3.5:4b")
-    ap.add_argument("--out", default="experiments/results/ablation.csv")
+    ap.add_argument("--num-ctx", type=int, default=8192)
+    ap.add_argument("--temperature", type=float, default=0.2)
+    ap.add_argument(
+        "--out",
+        default=None,
+        help="Çıktı CSV yolu (boşsa her deney için ayrı zaman damgalı dizin oluşturulur)",
+    )
     ap.add_argument("--think", action="store_true", help="Ollama think modunu aç")
     args = ap.parse_args()
 
-    out_csv = Path(args.out)
-    out_csv.parent.mkdir(parents=True, exist_ok=True)
-    done: set[str] = set()
-    if out_csv.exists():
-        with out_csv.open(encoding="utf-8") as fh:
-            done = {r["run_id"] for r in csv.DictReader(fh)}
+    if args.out:
+        out_csv = Path(args.out)
+    else:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        tag = f"run_{stamp}_{_slugify(args.model)}_{'t1' if args.think else 't0'}"
+        out_csv = Path("experiments/results") / tag / "ablation.csv"
 
-    new_file = not out_csv.exists()
     suite = [t for t in build_suite() if not args.tasks or t.id in args.tasks]
-    llm = OllamaClient(model=args.model, think=bool(args.think))
+    llm = OllamaClient(
+        model=args.model,
+        num_ctx=args.num_ctx,
+        temperature=args.temperature,
+        think=bool(args.think),
+    )
 
-    with out_csv.open("a", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=FIELDS)
-        if new_file:
-            writer.writeheader()
-        for seed in range(args.seeds):
-            for fault in args.faults:
-                for cond in args.conditions:
-                    for task in suite:
-                        rid = f"{cond}__{fault}__{task.id}__s{seed}"
-                        if rid in done:
-                            continue
-                        row = run_one(cond, fault, task, seed, llm, out_dir=out_csv.parent)
-                        writer.writerow(row)
-                        fh.flush()
-                        print(f"{rid} -> success={row['success']} status={row['status']} steps={row['steps']}")
+    run_ablation_batch(
+        conditions=list(args.conditions),
+        faults=list(args.faults),
+        tasks=suite,
+        seeds=list(range(args.seeds)),
+        llm=llm,
+        out_csv=out_csv,
+        model=args.model,
+        think=bool(args.think),
+        num_ctx=args.num_ctx,
+        temperature=args.temperature,
+    )
 
 
 if __name__ == "__main__":
