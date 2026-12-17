@@ -288,11 +288,12 @@
     <!-- Right Collapsible Inspector Drawer -->
     <aside id="right-inspector" class="w-80 shrink-0 bg-[#0B101B] border-l border-slate-800/80 flex flex-col min-h-0">
       <!-- Inspector Tabs -->
-      <div class="shrink-0 p-2 border-b border-slate-800/80 grid grid-cols-4 gap-1 bg-slate-950/40 text-[10px]">
+      <div class="shrink-0 p-2 border-b border-slate-800/80 grid grid-cols-5 gap-1 bg-slate-950/40 text-[10px]">
         <button type="button" data-insp="htn" class="insp-tab tab-active py-1.5 rounded-lg font-semibold border border-transparent">HTN</button>
         <button type="button" data-insp="tree" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Ağaç</button>
         <button type="button" data-insp="mem" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Bellek</button>
         <button type="button" data-insp="ext" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Eklenti</button>
+        <button type="button" data-insp="live" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Canlı</button>
       </div>
 
       <div class="flex-1 overflow-y-auto p-3 space-y-3">
@@ -343,6 +344,9 @@
           <div id="extensions-list" class="flex flex-col gap-2"></div>
           <p class="text-[11px] text-slate-500">Eklenti açıp kapatmak 8K bağlam bütçesini anlık günceller.</p>
         </div>
+
+        <!-- Live Run & Telemetry Panel -->
+        <div id="insp-panel-live" class="hidden space-y-3"></div>
       </div>
     </aside>
   </section>
@@ -420,6 +424,7 @@
     </div>
   </section>
 
+  <script src="/static/live-run-panel.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

@@ -21,6 +21,10 @@ let wsReconnectAttempts = 0;
 let sessionsRefreshTimer = null;
 let healthRefreshTimer = null;
 
+const liveRunPanel = window.RumiLiveRunPanel
+  ? window.RumiLiveRunPanel.createLiveRunPanel(document.getElementById('insp-panel-live'))
+  : null;
+
 function updateConnectionStatus() {
   const pill = document.getElementById('ws-status-pill');
   const dot = document.getElementById('ws-status-dot');
@@ -506,6 +510,9 @@ function applySnapshot(snap) {
   renderMemory();
   renderTUI();
   renderAblationMatrix();
+  if (liveRunPanel) {
+    liveRunPanel.syncFromSnapshot(snap);
+  }
   refreshSessionsList();
 }
 
@@ -520,10 +527,12 @@ async function refreshSessionsList() {
 }
 
 function connectWS(sessionId) {
+  const socketSessionId = sessionId;
   clearTimeout(wsReconnectTimer);
   if (ws) {
     ws.onclose = null;
     ws.onerror = null;
+    ws.onmessage = null;
     ws.close();
     ws = null;
   }
@@ -531,22 +540,38 @@ function connectWS(sessionId) {
   updateConnectionStatus();
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(`${proto}//${location.host}/ws/${encodeURIComponent(sessionId)}`);
+  const socket = new WebSocket(`${proto}//${location.host}/ws/${encodeURIComponent(socketSessionId)}`);
   ws = socket;
 
   socket.onopen = () => {
+    if (socket !== ws || uiState.activeSessionId !== socketSessionId) return;
     wsReconnectAttempts = 0;
     uiState.wsConnected = true;
     updateConnectionStatus();
   };
 
   socket.onmessage = ev => {
+    // Eski soketten geç gelen mesaj yeni oturumun paneline düşmesin
+    if (socket !== ws || uiState.activeSessionId !== socketSessionId) return;
     try {
       const msg = JSON.parse(ev.data);
+      if (msg.session_id && msg.session_id !== socketSessionId) return;
       if (msg.type === 'snapshot' && msg.data) {
+        if (msg.data.session && msg.data.session.id !== socketSessionId) return;
         applySnapshot(msg.data);
+      } else if (msg.type === 'telemetry' && msg.data) {
+        if (liveRunPanel) {
+          liveRunPanel.ingestTelemetry(msg.data, socketSessionId);
+        }
+      } else if (msg.type === 'event' && msg.node) {
+        if (liveRunPanel) {
+          liveRunPanel.ingestNodeEvent(msg.node, socketSessionId);
+        }
       } else if (msg.type === 'error' && msg.detail) {
         showToast(msg.detail);
+        if (liveRunPanel) {
+          liveRunPanel.markStopped('hata');
+        }
       }
     } catch (_) {
       // geçersiz çerçeve
@@ -554,12 +579,13 @@ function connectWS(sessionId) {
   };
 
   socket.onclose = () => {
+    if (socket !== ws) return;
     uiState.wsConnected = false;
     updateConnectionStatus();
-    if (uiState.activeSessionId === sessionId) {
+    if (uiState.activeSessionId === socketSessionId) {
       const delay = Math.min(15000, 1000 * Math.pow(2, wsReconnectAttempts));
       wsReconnectAttempts += 1;
-      wsReconnectTimer = setTimeout(() => connectWS(sessionId), delay);
+      wsReconnectTimer = setTimeout(() => connectWS(socketSessionId), delay);
     }
   };
 }
@@ -567,8 +593,12 @@ function connectWS(sessionId) {
 async function selectSession(sessionId) {
   uiState.activeSessionId = sessionId;
   uiState.selectedNodeId = null;
+  if (liveRunPanel) {
+    liveRunPanel.reset(sessionId);
+  }
   try {
     const snap = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}`);
+    if (uiState.activeSessionId !== sessionId) return;
     applySnapshot(snap);
     connectWS(sessionId);
   } catch (err) {
@@ -588,7 +618,7 @@ function switchView(view) {
 
 function switchInspTab(tab) {
   uiState.activeInspTab = tab;
-  ['htn', 'tree', 'mem', 'ext'].forEach(t => {
+  ['htn', 'tree', 'mem', 'ext', 'live'].forEach(t => {
     document.getElementById(`insp-panel-${t}`).classList.toggle('hidden', t !== tab);
   });
   document.querySelectorAll('.insp-tab').forEach(b => {
@@ -663,6 +693,9 @@ document.getElementById('btn-new-session').addEventListener('click', async () =>
     });
     uiState.attachedFiles = [];
     renderAttachedChips();
+    if (liveRunPanel) {
+      liveRunPanel.reset(snap.session.id);
+    }
     applySnapshot(snap);
     connectWS(snap.session.id);
     showToast('Yeni oturum oluşturuldu');
@@ -897,6 +930,9 @@ document.getElementById('btn-reset-stream').addEventListener('click', async () =
       `/api/sessions/${encodeURIComponent(uiState.activeSessionId)}/reset`,
       { method: 'POST' }
     );
+    if (liveRunPanel) {
+      liveRunPanel.reset(snap.session.id);
+    }
     applySnapshot(snap);
     showToast('Akış sıfırlandı');
   } catch (err) {

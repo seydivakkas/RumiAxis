@@ -45,3 +45,22 @@ Bu belge, `feat/telemetry-repro-panel` geliştirme serisinde her commit ile Rumi
 ### Doğrulama
 - `tests/test_commit2_telemetry.py` eklendi (3 yeni test: mock Ollama zamanlama/`generation_tps`, `eval_duration=0`/eksik alan koruması, `seq`/rol ayrımı/JSONL=WS eşitliği/sıfır gizli veri sızıntısı).
 - `pytest -q`: **52/52 geçti**.
+
+---
+
+## Commit 3 — `web: add live run panel and telemetry view`
+
+### Eklenen Özellikler
+1. **Canlı Koşu & Performans Paneli (`src/rumiaxis/web/static/live-run-panel.js`, `index.html`):**
+   - Sağ denetçi paneline 5. sekme (**Canlı**) eklendi; `app.js` klasik script olduğu için `live-run-panel.js` klasik `<script>` olarak `app.js`'den önce yüklenir.
+   - Görev süresi (sn), aktif adım, **Son Çağrı (Çağrı Bitiminde)** metrikleri (`role`, `latency_ms`, giriş/çıkış tokenı, `generation_tps`) ile **Koşu Toplamları** (toplam giriş/çıkış tokenı, ajan/denetçi çağrı sayıları, araç ve hata sayısı) birbirine karışmayacak şekilde ayrı kartlarda gösterilir.
+   - Araç gecikmesi (`read_file · 24 ms · başarılı`), hata/kurtarma zinciri (`Geçici hata → yeniden deneme → başarılı`) ve koşu özeti (durma nedeni + doğrulayıcı sonucu) görüntülenir.
+   - Olay ayrıntıları varsayılan kapalı `<details>` blokları içinde tutulur; `seq` ve `node_id` ile tekrar eden olaylar tekilleştirilir.
+2. **Oturum İzolasyonu ve Takılı Kalma Koruması (`src/rumiaxis/web/static/app.js`, `src/rumiaxis/frontends/web_bridge.py`):**
+   - `WebSocketBridge` yayın zarflarına `session_id` eklendi (mevcut `{type: "event", node: ...}` sözleşmesi korundu).
+   - `connectWS(sessionId)` içinde bağlantı açılırken `socketSessionId` yakalanır; eski soketten geç gelen mesajlar yeni oturumun paneline veya sohbetine düşmez.
+   - Oturum değişiminde, yeni görevde ve sıfırlamada `liveRunPanel.reset(sessionId)` çağrılır; koşu hata/iptal/eskalasyonla bittiğinde panel `"çalışıyor"` durumunda takılı kalmaz.
+
+### Doğrulama
+- `tests/test_commit3_live_panel.py` eklendi (3 yeni test: `transient` hata → yeniden deneme → başarı sırası ve WS/JSONL `seq` birebir eşleşmesi; LLM hatasında çalışıyor durumunun kapanması; Node.js ile `LiveRunPanelStore` tekilleştirme, tek çağrı/toplam ayrımı, eski soket reddi ve `reset(sessionId)` kontrolü).
+- `pytest -q`: **55/55 geçti**.

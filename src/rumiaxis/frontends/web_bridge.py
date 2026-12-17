@@ -72,10 +72,18 @@ class WebSocketBridge:
             "meta": node.meta,
         }
 
+    def _emit(self, payload: dict[str, Any]) -> None:
+        if self.session is not None and "session_id" not in payload:
+            payload = {**payload, "session_id": self.session.id}
+        self._publish(payload)
+
     def on_event(self, node: SessionNode) -> None:
-        self._publish({"type": "event", "node": self.serialize_node(node)})
+        self._emit({"type": "event", "node": self.serialize_node(node)})
         if self._on_state_change is not None:
             self._on_state_change()
+
+    def publish_telemetry(self, rec: dict[str, Any]) -> None:
+        self._emit({"type": "telemetry", "data": dict(rec)})
 
     def confirm_action(self, call: ToolCall, risk: RiskLevel) -> bool:
         if self.session is not None and getattr(self.session, "perm", None) == "auto":
@@ -117,7 +125,7 @@ class WebSocketBridge:
                 self.session.approval_decision = None
                 self.session.status = "onay bekliyor"
 
-        self._publish({"type": "approval_required", "data": req_payload})
+        self._emit({"type": "approval_required", "data": req_payload})
         if self._on_state_change is not None:
             self._on_state_change()
 
@@ -150,7 +158,7 @@ class WebSocketBridge:
                 self.session.approval_decision = None
                 self.session.status = "çalışıyor"
 
-        self._publish(
+        self._emit(
             {
                 "type": "approval_resolved",
                 "request_id": request_id,
@@ -194,7 +202,7 @@ class WebSocketBridge:
                 self.session.escalation_result = None
                 self.session.status = "eskalasyon"
 
-        self._publish({"type": "escalation_required", "data": req_payload})
+        self._emit({"type": "escalation_required", "data": req_payload})
         if self._on_state_change is not None:
             self._on_state_change()
 
@@ -222,7 +230,7 @@ class WebSocketBridge:
                 if result[0] == "continue":
                     self.session.status = "çalışıyor"
 
-        self._publish(
+        self._emit(
             {
                 "type": "escalation_resolved",
                 "request_id": request_id,
