@@ -1,0 +1,13 @@
+recipes:
+  - id: r1
+    icon: file-code
+    name: Kod Yaz & Test Et
+    prompt: app.py için fonksiyon yaz, py_compile ve pytest ile doğrula.
+  - id: r2
+    icon: bug
+    name: Hata Analiz Raporu
+    prompt: experiments/results/pilot.csv için hata taksonomisi özeti çıkar.
+  - id: r3
+    icon: database
+    name: Dosya Özetleme
+    prompt: workspace içindeki tüm .txt dosyalarının ilk satırlarını summary.txt dosyasına yaz.

@@ -1,0 +1,5 @@
+inherit: configs/full.yaml
+extensions:
+  active: [fs_core]
+memory:
+  enabled: false

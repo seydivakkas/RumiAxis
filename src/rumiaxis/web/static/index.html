@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="tr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RumiAxis v2 — Goose UX Yerel Ajan Arayüzü</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #090D16;
+      color: #E2E8F0;
+    }
+    .font-mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    .panel-glass {
+      background: linear-gradient(180deg, rgba(17, 24, 39, 0.96) 0%, rgba(11, 15, 25, 0.98) 100%);
+      border: 1px solid rgba(51, 65, 85, 0.6);
+    }
+    .term-panel {
+      background: #06090F;
+      border: 1px solid #1E293B;
+    }
+    .tab-active {
+      background: rgba(34, 211, 238, 0.14);
+      color: #67E8F9;
+      border-color: rgba(34, 211, 238, 0.45);
+    }
+    .nav-item-active {
+      background: rgba(34, 211, 238, 0.12);
+      color: #E2E8F0;
+      border-color: rgba(34, 211, 238, 0.35);
+    }
+    .node-active {
+      border-color: rgba(34, 211, 238, 0.7);
+      background: rgba(34, 211, 238, 0.1);
+    }
+  </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden">
+
+  <!-- Top Header -->
+  <header class="shrink-0 z-30 border-b border-slate-800/80 bg-[#0B101B]/95 backdrop-blur px-3 sm:px-4 py-2.5">
+    <div class="flex items-center justify-between gap-2">
+      <!-- Brand + Sidebar Toggle -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <button id="btn-toggle-sidebar" type="button" title="Sol Menüyü Aç/Kapat" class="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 transition">
+          <i data-lucide="panel-left" class="w-4 h-4"></i>
+        </button>
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-500 flex items-center justify-center shrink-0">
+          <i data-lucide="cpu" class="w-4 h-4 text-slate-950"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm font-bold tracking-tight text-white">RumiAxis</h1>
+            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">v2 · Goose UX</span>
+          </div>
+          <p class="hidden sm:block text-[11px] text-slate-400 truncate">Mini-SWE-agent · Pi · Goose</p>
+        </div>
+      </div>
+
+      <!-- Mode Switcher -->
+      <nav class="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800" aria-label="Arayüz Görünümleri">
+        <button id="tab-desktop" type="button" class="view-tab tab-active px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium border border-transparent transition flex items-center gap-1.5">
+          <i data-lucide="message-square" class="w-3.5 h-3.5"></i>
+          <span class="hidden md:inline">Goose Çalışma Alanı</span>
+          <span class="md:hidden">Sohbet</span>
+        </button>
+        <button id="tab-tui" type="button" class="view-tab px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition flex items-center gap-1.5">
+          <i data-lucide="terminal" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Terminal TUI</span>
+        </button>
+        <button id="tab-blueprint" type="button" class="view-tab px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition flex items-center gap-1.5">
+          <i data-lucide="layers" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Mimari &amp; Ablasyon</span>
+        </button>
+      </nav>
+
+      <!-- Right Controls: Live Status + 8K Meter + Inspector Toggle -->
+      <div class="flex items-center gap-2">
+        <div id="ws-status-pill" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-[11px] font-medium text-emerald-300">
+          <span id="ws-status-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          <span id="ws-status-text">Bağlı</span>
+        </div>
+        <div class="hidden lg:flex items-center gap-2.5 bg-slate-900/90 px-3 py-1.5 rounded-xl border border-slate-800">
+          <div class="text-right">
+            <div class="text-[9px] uppercase tracking-wider text-slate-400">8K Bağlam</div>
+            <div id="token-readout" class="text-[11px] font-mono font-semibold text-cyan-300">2.420 / 8.192</div>
+          </div>
+          <div class="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="token-bar" class="h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-300" style="width: 30%"></div>
+          </div>
+        </div>
+        <button id="btn-toggle-inspector" type="button" title="Sağ Denetçiyi Aç/Kapat" class="p-2 rounded-lg text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 hover:bg-cyan-500/20 transition">
+          <i data-lucide="panel-right" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Container -->
+  <div id="toast" class="hidden fixed bottom-5 right-5 z-50 px-3.5 py-2 rounded-xl bg-slate-900 border border-cyan-500/40 text-xs text-cyan-200 shadow-2xl"></div>
+
+  <!-- VIEW 1: GOOSE-STYLE WORKSPACE -->
+  <section id="view-desktop" class="flex-1 flex min-h-0 overflow-hidden">
+
+    <!-- Left App Sidebar (Goose style) -->
+    <aside id="goose-sidebar" class="w-64 shrink-0 bg-[#0B101B] border-r border-slate-800/80 flex flex-col min-h-0">
+      <div class="p-3 space-y-2.5 border-b border-slate-800/70">
+        <button id="btn-new-session" type="button" class="w-full px-3 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-lg shadow-cyan-500/15">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          Yeni Görev Başlat
+        </button>
+        <div class="relative">
+          <i data-lucide="search" class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2"></i>
+          <input id="session-search" type="text" placeholder="Oturumlarda ara..." class="w-full bg-slate-900/90 border border-slate-800 focus:border-cyan-500/50 focus:outline-none rounded-lg pl-8 pr-2.5 py-1.5 text-[11px] text-slate-200 placeholder-slate-500" />
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-2.5 space-y-4">
+        <!-- Sessions -->
+        <div class="space-y-1">
+          <div class="px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Oturumlar</div>
+          <div id="sessions-list" class="space-y-1"></div>
+        </div>
+
+        <!-- Goose Recipes -->
+        <div class="space-y-1.5">
+          <div class="px-2 flex items-center justify-between">
+            <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Tarifler (Recipes)</span>
+            <span class="text-[10px] font-mono text-indigo-400">Tek tık</span>
+          </div>
+          <div id="recipes-list" class="space-y-1"></div>
+        </div>
+      </div>
+
+      <!-- Bottom Status / Settings -->
+      <div class="p-3 border-t border-slate-800/70 bg-slate-950/60 space-y-2">
+        <div class="flex items-center justify-between text-[11px]">
+          <span class="text-slate-400 flex items-center gap-1.5">
+            <span id="ollama-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            Ollama Yerel
+          </span>
+          <span id="vram-label" class="font-mono text-slate-300">8 GB VRAM</span>
+        </div>
+        <div class="flex items-center justify-between text-[10px] text-slate-500 font-mono">
+          <span id="workspace-label">Workspace: ./workspace</span>
+          <span id="sidebar-ext-count">2/4 eklenti</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Chat-First Canvas -->
+    <main class="flex-1 flex flex-col min-w-0 min-h-0 bg-[#090D16]">
+      <!-- Compact Sub-Header with HTN Progress Strip -->
+      <div class="shrink-0 px-4 py-2 border-b border-slate-800/60 bg-[#0B101B]/60 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="active-session-title" class="text-xs font-semibold text-slate-200 truncate">Yeni yerel görev</span>
+          <span id="active-session-badge" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">hazır</span>
+        </div>
+        <div class="flex items-center gap-3">
+          <button id="btn-open-htn-strip" type="button" class="flex items-center gap-2 text-[11px] text-slate-300 hover:text-cyan-300 transition">
+            <i data-lucide="git-fork" class="w-3.5 h-3.5 text-cyan-400"></i>
+            <span id="htn-strip-label" class="font-mono">HTN 0/0</span>
+            <span class="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden inline-block">
+              <span id="htn-strip-bar" class="block h-full bg-emerald-400 transition-all duration-300" style="width: 0%"></span>
+            </span>
+          </button>
+          <button id="btn-sim-fault" type="button" class="text-[11px] px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 transition flex items-center gap-1">
+            <i data-lucide="zap" class="w-3 h-3"></i>
+            Hata Enjekte Et
+          </button>
+          <button id="btn-reset-stream" type="button" class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+            Sıfırla
+          </button>
+        </div>
+      </div>
+
+      <!-- Spacious Conversation Stream -->
+      <div class="flex-1 overflow-y-auto px-4 py-5">
+        <div id="agent-feed" class="max-w-3xl mx-auto space-y-4"></div>
+
+        <!-- Inline Goose Approval Card -->
+        <div id="approval-banner" class="hidden max-w-3xl mx-auto mt-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 shadow-lg">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2 text-xs font-semibold text-amber-300">
+                <i data-lucide="shield-alert" class="w-4 h-4"></i>
+                Onay Gerekiyor
+                <code id="approval-risk" class="text-[10px] font-mono bg-amber-500/20 px-1.5 py-0.5 rounded">exec_or_external</code>
+              </div>
+              <p id="approval-text" class="text-xs text-slate-100 font-mono bg-slate-950/70 px-2.5 py-1.5 rounded-lg border border-slate-800">run_shell(command="pytest -q tests/test_app.py")</p>
+              <p id="approval-subtitle" class="text-[11px] text-slate-400">Workspace içi bağımsız subprocess · zaman aşımı 20 sn</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="btn-approve-always" type="button" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition">
+                Oturumda İzin Ver
+              </button>
+              <button id="btn-approve-tool" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold transition">
+                İzin Ver
+              </button>
+              <button id="btn-deny-tool" type="button" class="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 text-xs font-semibold transition">
+                Reddet
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Inline Escalation Card -->
+        <div id="escalation-banner" class="hidden max-w-3xl mx-auto mt-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 shadow-lg">
+          <div class="space-y-2.5">
+            <div class="flex items-center gap-2 text-xs font-semibold text-rose-300">
+              <i data-lucide="alert-octagon" class="w-4 h-4"></i>
+              Eskalasyon
+            </div>
+            <p id="escalation-text" class="text-xs text-slate-100 font-mono bg-slate-950/70 px-2.5 py-1.5 rounded-lg border border-slate-800 whitespace-pre-wrap"></p>
+            <textarea id="escalation-input" rows="2" placeholder="Ajanı yönlendirmek için kısa bir yönerge yazın..." class="w-full resize-none bg-slate-950/80 border border-slate-800 focus:border-rose-500/50 focus:outline-none rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500"></textarea>
+            <div class="flex items-center justify-end gap-2">
+              <button id="btn-esc-continue" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold transition">
+                Yönergeyle Devam
+              </button>
+              <button id="btn-esc-abort" type="button" class="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 text-xs font-semibold transition">
+                Görevi Durdur
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Goose Floating Composer -->
+      <div class="shrink-0 px-4 pb-4 pt-2 bg-gradient-to-t from-[#090D16] via-[#090D16] to-transparent">
+        <div class="max-w-3xl mx-auto panel-glass rounded-2xl p-2.5 shadow-2xl">
+          <!-- Attached Context Chips -->
+          <div id="attached-chips" class="flex flex-wrap items-center gap-1.5 mb-2 empty:mb-0"></div>
+
+          <form id="desktop-composer" class="flex flex-col gap-2">
+            <textarea id="desktop-input" rows="2" placeholder="Görev yaz veya ajanı yönlendir... (Enter: gönder)" class="w-full resize-none bg-transparent text-xs sm:text-sm text-slate-100 placeholder-slate-500 focus:outline-none px-1.5 py-1"></textarea>
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/80">
+              <!-- Left Composer Controls: Attach, Model, Permission Mode -->
+              <div class="flex flex-wrap items-center gap-1.5">
+                <div class="relative">
+                  <button id="btn-attach-ctx" type="button" title="Dosya bağlamı ekle veya yükle" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] text-slate-300 transition flex items-center gap-1">
+                    <i data-lucide="paperclip" class="w-3 h-3"></i>
+                    Bağlam
+                  </button>
+                  <input id="file-upload-input" type="file" multiple class="hidden" />
+                  <div id="attach-popover" class="hidden absolute left-0 bottom-full mb-1 w-64 max-h-64 overflow-y-auto rounded-xl panel-glass p-1.5 shadow-2xl z-40 space-y-1">
+                    <button id="btn-upload-files" type="button" class="w-full px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-[11px] font-semibold text-cyan-200 transition flex items-center justify-center gap-1.5">
+                      <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                      Bilgisayardan Dosya Yükle
+                    </button>
+                    <div class="border-t border-slate-800/80 pt-1">
+                      <div class="px-2 py-0.5 text-[10px] uppercase tracking-wider text-slate-500">Workspace Dosyaları</div>
+                      <div id="attach-files-list" class="space-y-0.5"></div>
+                    </div>
+                  </div>
+                </div>
+                <select id="model-select" aria-label="Model seç" class="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] font-mono text-cyan-300 focus:outline-none focus:border-cyan-500/50">
+                  <option value="qwen3.5:4b">qwen3.5:4b</option>
+                  <option value="lfm2.5:8b">lfm2.5:8b</option>
+                  <option value="api-ref">bulut (ref)</option>
+                </select>
+                <select id="perm-select" aria-label="İzin modu" class="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-slate-300 focus:outline-none focus:border-cyan-500/50">
+                  <option value="smart">Smart Approve</option>
+                  <option value="auto">Otonom</option>
+                  <option value="chat">Salt Sohbet</option>
+                </select>
+              </div>
+              <!-- Send Button -->
+              <div class="flex items-center gap-1.5">
+                <button type="button" data-quick="/plan" class="composer-chip hidden sm:inline px-2 py-1 rounded-lg text-[11px] font-mono text-slate-400 hover:text-cyan-300 hover:bg-slate-800 transition">/plan</button>
+                <button type="button" data-quick="/audit" class="composer-chip hidden sm:inline px-2 py-1 rounded-lg text-[11px] font-mono text-slate-400 hover:text-emerald-300 hover:bg-slate-800 transition">/audit</button>
+                <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-semibold transition flex items-center gap-1.5">
+                  <i data-lucide="arrow-up" class="w-3.5 h-3.5"></i>
+                  Gönder
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+    </main>
+
+    <!-- Right Collapsible Inspector Drawer -->
+    <aside id="right-inspector" class="w-80 shrink-0 bg-[#0B101B] border-l border-slate-800/80 flex flex-col min-h-0">
+      <!-- Inspector Tabs -->
+      <div class="shrink-0 p-2 border-b border-slate-800/80 grid grid-cols-4 gap-1 bg-slate-950/40 text-[10px]">
+        <button type="button" data-insp="htn" class="insp-tab tab-active py-1.5 rounded-lg font-semibold border border-transparent">HTN</button>
+        <button type="button" data-insp="tree" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Ağaç</button>
+        <button type="button" data-insp="mem" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Bellek</button>
+        <button type="button" data-insp="ext" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Eklenti</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-3 space-y-3">
+        <!-- HTN Panel -->
+        <div id="insp-panel-htn" class="space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold text-slate-200">HTN Görev Ağacı</h2>
+            <span id="htn-progress-label" class="text-[11px] font-mono text-emerald-400">0/0 tamam</span>
+          </div>
+          <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="htn-progress-bar" class="h-full bg-emerald-400 transition-all duration-300" style="width: 0%"></div>
+          </div>
+          <div id="htn-tree-list" class="flex flex-col gap-1.5 text-xs"></div>
+          <p class="text-[11px] text-slate-500">Bir alt göreve tıklayarak durumunu değiştirebilirsiniz.</p>
+        </div>
+
+        <!-- SessionTree Panel -->
+        <div id="insp-panel-tree" class="hidden space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold text-slate-200">SessionTree Dalları</h2>
+            <span class="text-[10px] font-mono text-slate-400">Pi JSONL</span>
+          </div>
+          <div id="session-tree-list" class="flex flex-col gap-1.5 text-xs"></div>
+          <div id="node-inspector" class="rounded-xl bg-slate-950/90 border border-slate-800 p-2.5 text-[11px] font-mono text-slate-300"></div>
+        </div>
+
+        <!-- 3-Tier Memory Panel -->
+        <div id="insp-panel-mem" class="hidden space-y-3">
+          <h2 class="text-xs font-semibold text-slate-200">3 Katmanlı Bellek</h2>
+          <div class="grid grid-cols-3 gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800 text-[11px]">
+            <button type="button" data-mem="working" class="mem-tab tab-active py-1 rounded-md font-medium border border-transparent">Çalışma</button>
+            <button type="button" data-mem="fts" class="mem-tab py-1 rounded-md font-medium text-slate-400 border border-transparent">FTS5</button>
+            <button type="button" data-mem="episodic" class="mem-tab py-1 rounded-md font-medium text-slate-400 border border-transparent">Episodik</button>
+          </div>
+          <div class="relative">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2"></i>
+            <input id="memory-search" type="text" placeholder="Bellekte ara (FTS5 / Episodik)..." class="w-full bg-slate-900/90 border border-slate-800 focus:border-cyan-500/50 focus:outline-none rounded-lg pl-8 pr-2.5 py-1.5 text-[11px] text-slate-200 placeholder-slate-500" />
+          </div>
+          <div id="memory-content" class="space-y-2 text-xs text-slate-300"></div>
+        </div>
+
+        <!-- Progressive Disclosure Extensions Panel -->
+        <div id="insp-panel-ext" class="hidden space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold text-slate-200">Eklentiler (Aşamalı)</h2>
+            <span class="text-[10px] font-mono text-slate-400">VRAM Korumalı</span>
+          </div>
+          <div id="extensions-list" class="flex flex-col gap-2"></div>
+          <p class="text-[11px] text-slate-500">Eklenti açıp kapatmak 8K bağlam bütçesini anlık günceller.</p>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <!-- VIEW 2: INTERACTIVE TERMINAL TUI (PI UX) -->
+  <section id="view-tui" class="hidden flex-1 overflow-y-auto p-4">
+    <div class="max-w-5xl mx-auto term-panel rounded-2xl overflow-hidden shadow-2xl">
+      <div class="bg-slate-900/95 border-b border-slate-800 px-4 py-2.5 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="w-3 h-3 rounded-full bg-rose-500/80"></span>
+          <span class="w-3 h-3 rounded-full bg-amber-400/80"></span>
+          <span class="w-3 h-3 rounded-full bg-emerald-400/80"></span>
+          <span class="ml-2 text-xs font-mono text-slate-400">rumiaxis-tui — RichTuiBridge</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-cmd="/plan" class="tui-quick text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300">/plan</button>
+          <button type="button" data-cmd="/ext" class="tui-quick text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300">/ext</button>
+          <button type="button" data-cmd="/tree" class="tui-quick text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300">/tree</button>
+          <button type="button" data-cmd="/audit" class="tui-quick text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300">/audit</button>
+        </div>
+      </div>
+      <div id="tui-output" class="p-5 font-mono text-xs space-y-3 min-h-[420px] max-h-[520px] overflow-y-auto"></div>
+      <form id="tui-form" class="border-t border-slate-800 bg-slate-950 px-4 py-3 flex items-center gap-2 font-mono text-xs">
+        <span class="text-cyan-400 font-semibold">RumiAxis&gt;</span>
+        <input id="tui-input" type="text" placeholder="Komut yaz (/plan, /ext, /tree, /audit veya görev)..." class="flex-1 bg-transparent text-slate-100 placeholder-slate-600 focus:outline-none" />
+      </form>
+    </div>
+  </section>
+
+  <!-- VIEW 3: ARCHITECTURE & ABLATION BLUEPRINT -->
+  <section id="view-blueprint" class="hidden flex-1 overflow-y-auto p-4">
+    <div class="max-w-6xl mx-auto space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="panel-glass rounded-2xl p-5 space-y-2">
+          <div class="flex items-center gap-2 text-cyan-300 font-semibold text-sm">
+            <i data-lucide="box" class="w-4 h-4"></i>
+            Mini-SWE-agent Sadeliği
+          </div>
+          <p class="text-xs text-slate-300 leading-relaxed">UI'dan bağımsız ~130 satırlık çekirdek AgentLoop, izole workdir ve bağımsız subprocess / Docker kabuk çalıştırma.</p>
+          <div class="text-[11px] font-mono text-slate-400 pt-1">core/loop.py · shell_sandbox.py</div>
+        </div>
+        <div class="panel-glass rounded-2xl p-5 space-y-2">
+          <div class="flex items-center gap-2 text-indigo-300 font-semibold text-sm">
+            <i data-lucide="git-branch" class="w-4 h-4"></i>
+            Pi Modülerliği &amp; TUI
+          </div>
+          <p class="text-xs text-slate-300 leading-relaxed">Hook boru hattı, id + parent_id ağaç yapılı SessionTree (geri sararken eski dalı silmeme) ve aşamalı eklenti yükleme.</p>
+          <div class="text-[11px] font-mono text-slate-400 pt-1">core/session.py · extensions.py</div>
+        </div>
+        <div class="panel-glass rounded-2xl p-5 space-y-2">
+          <div class="flex items-center gap-2 text-emerald-300 font-semibold text-sm">
+            <i data-lucide="sparkles" class="w-4 h-4"></i>
+            Goose Kullanıcı Deneyimi
+          </div>
+          <p class="text-xs text-slate-300 leading-relaxed">Oturum kenar çubuğu, tek tık tarifler (recipes), açılır-kapanır araç çağrısı kartları, izin modları ve çift yönlü stdio MCP.</p>
+          <div class="text-[11px] font-mono text-slate-400 pt-1">mcp_bridge.py · mcp_server.py</div>
+        </div>
+      </div>
+
+      <div class="panel-glass rounded-2xl p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-semibold text-white">Ablasyon Koşulu &amp; Bileşen Eşleşmesi</h2>
+            <p class="text-xs text-slate-400">Bir deney koşulu seçerek hangi Hook ve arayüz bileşenlerinin devrede olduğunu görün.</p>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" data-cond="baseline" class="cond-btn px-3 py-1.5 rounded-lg text-xs font-mono border border-slate-700 text-slate-300 hover:border-cyan-400 transition">baseline</button>
+            <button type="button" data-cond="stateful" class="cond-btn px-3 py-1.5 rounded-lg text-xs font-mono border border-slate-700 text-slate-300 hover:border-cyan-400 transition">stateful</button>
+            <button type="button" data-cond="no_audit" class="cond-btn px-3 py-1.5 rounded-lg text-xs font-mono border border-slate-700 text-slate-300 hover:border-cyan-400 transition">no_audit</button>
+            <button type="button" data-cond="full" class="cond-btn tab-active px-3 py-1.5 rounded-lg text-xs font-mono border transition">full (Faz 17+28+41)</button>
+          </div>
+        </div>
+        <div id="ablation-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+      </div>
+    </div>
+  </section>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

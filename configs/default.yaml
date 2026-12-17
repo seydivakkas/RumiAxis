@@ -1,0 +1,21 @@
+model:
+  provider: ollama
+  name: qwen3.5:4b
+  host: http://localhost:11434
+  num_ctx: 8192
+  temperature: 0.2
+  timeout: 300
+
+loop:
+  max_steps: 15
+
+extensions:
+  active:
+    - fs_core
+  available: []
+
+ui:
+  mode: headless
+  auto_approve:
+    - read_only
+    - workspace_write

@@ -1,0 +1,1651 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import sqlite3
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Literal
+
+import yaml
+
+from rumiaxis.core.extensions import ExtensionManager
+from rumiaxis.core.interfaces import (
+    BaseHook,
+    LLMClient,
+    LLMResponse,
+    RunContext,
+    SessionNode,
+    ToolCall,
+    ToolResult,
+)
+from rumiaxis.core.loop import DEFAULT_SYSTEM, AgentLoop
+from rumiaxis.core.registry import ToolRegistry
+from rumiaxis.core.session import SessionTree
+from rumiaxis.extensions.fs_core import FsCoreExtension
+from rumiaxis.extensions.mcp_bridge import McpBridgeExtension
+from rumiaxis.extensions.memory_fts import MemoryExtension
+from rumiaxis.extensions.shell_sandbox import ShellSandboxExtension
+from rumiaxis.hooks.auditor import Auditor, AuditorHook
+from rumiaxis.hooks.checkpoint import CheckpointHook
+from rumiaxis.hooks.code_auditor import CodeVerifierHook
+from rumiaxis.hooks.fault_injector import PROFILES, FaultInjectorHook
+from rumiaxis.hooks.loop_guard import LoopGuardHook
+from rumiaxis.hooks.recovery import RecoveryHook
+from rumiaxis.hooks.tracer import TracerHook
+from rumiaxis.hooks.working_memory import WorkingMemoryHook
+from rumiaxis.llm.ollama_client import OllamaClient
+from rumiaxis.memory.episodic import EpisodicMemory
+from rumiaxis.memory.htn import HTNPlanner
+from rumiaxis.memory.persistent import PersistentMemory
+from rumiaxis.memory.working import WorkingMemory
+from rumiaxis.recovery.strategies import Policy
+from rumiaxis.frontends.web_bridge import WebSocketBridge
+from rumiaxis.state.checkpoint import CheckpointStore
+from rumiaxis.state.schema import TaskState
+
+TRACKED_HOOK_EVENTS = {
+    "recovery",
+    "audit",
+    "code_audit",
+    "branch_recovery",
+    "escalation",
+}
+
+DEFAULT_SESSION_TITLE = "Yeni yerel görev"
+
+ABLATION_FLAGS: dict[str, dict[str, bool]] = {
+    "baseline": {"use_memory": False, "use_recovery": False, "use_auditor": False},
+    "stateful": {"use_memory": True, "use_recovery": False, "use_auditor": False},
+    "no_audit": {"use_memory": True, "use_recovery": True, "use_auditor": False},
+    "full": {"use_memory": True, "use_recovery": True, "use_auditor": True},
+}
+
+ABLATION_COMPONENTS: list[dict[str, Any]] = [
+    {
+        "name": "AgentLoop + fs_core",
+        "desc": "Yalın çekirdek ve izole dosya araçları",
+        "in": ["baseline", "stateful", "no_audit", "full"],
+    },
+    {
+        "name": "WorkingMemory + SQLite",
+        "desc": "Tur sınırından budama ve kontrol noktası",
+        "in": ["stateful", "no_audit", "full"],
+    },
+    {
+        "name": "LoopGuard + RecoveryHook",
+        "desc": "RETRY_SAME, ipucu ve SessionTree dallanma",
+        "in": ["no_audit", "full"],
+    },
+    {
+        "name": "AuditorHook + CodeVerifier",
+        "desc": "Salt okunur doğrulama + py_compile/pytest",
+        "in": ["full"],
+    },
+    {
+        "name": "HTNPlanner + Manager–Executor",
+        "desc": "Taze bağlamlı alt görev yürütme",
+        "in": ["full"],
+    },
+    {
+        "name": "EpisodicMemory (FTS5)",
+        "desc": "Geçmiş görev deneyimlerini geri çağırma",
+        "in": ["full"],
+    },
+    {
+        "name": "Progressive Disclosure",
+        "desc": "shell_sandbox ve mcp_bridge talep üzerine",
+        "in": ["stateful", "no_audit", "full"],
+    },
+    {
+        "name": "TracerHook + Failure Taxonomy",
+        "desc": "trace_{run_id}.jsonl ve Wilson %95 GA",
+        "in": ["baseline", "stateful", "no_audit", "full"],
+    },
+]
+
+
+class BusyError(RuntimeError):
+    """Başka bir ajan görevi çalışırken yeni görev istendiğinde fırlatılır."""
+
+
+class Hub:
+    """Oturum başına WebSocket yayın merkezi (thread-safe)."""
+
+    def __init__(self, snapshot_builder: Callable[[WebSession], dict[str, Any]]) -> None:
+        self._snapshot_builder = snapshot_builder
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._queues: dict[str, set[asyncio.Queue[dict[str, Any]]]] = {}
+        self._lock = threading.Lock()
+
+    def set_loop(self, loop: asyncio.AbstractEventLoop | None) -> None:
+        with self._lock:
+            self._loop = loop
+
+    def subscribe(self, session_id: str) -> asyncio.Queue[dict[str, Any]]:
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=64)
+        with self._lock:
+            self._queues.setdefault(session_id, set()).add(q)
+        return q
+
+    def unsubscribe(self, session_id: str, q: asyncio.Queue[dict[str, Any]]) -> None:
+        with self._lock:
+            bucket = self._queues.get(session_id)
+            if bucket is not None:
+                bucket.discard(q)
+                if not bucket:
+                    self._queues.pop(session_id, None)
+
+    def publish_event(self, session_id: str, payload: dict[str, Any]) -> None:
+        with self._lock:
+            loop = self._loop
+            targets = list(self._queues.get(session_id, ()))
+        if loop is None or not targets or loop.is_closed():
+            return
+
+        def _deliver() -> None:
+            for q in targets:
+                if q.full():
+                    with contextlib.suppress(asyncio.QueueEmpty):
+                        q.get_nowait()
+                with contextlib.suppress(asyncio.QueueFull):
+                    q.put_nowait(payload)
+
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(_deliver)
+
+    def publish_snapshot(self, session: WebSession) -> None:
+        with self._lock:
+            loop = self._loop
+            targets = list(self._queues.get(session.id, ()))
+        if loop is None or not targets or loop.is_closed():
+            return
+        try:
+            snap = self._snapshot_builder(session)
+        except Exception:
+            return
+        self.publish_event(session.id, {"type": "snapshot", "data": snap})
+
+
+class ArmableFaultHook(FaultInjectorHook):
+    """Tek oturum boyunca kalıcı, sonradan profil yüklenebilen hata enjektörü."""
+
+    def __init__(self) -> None:
+        super().__init__(profile={}, seed=0)
+
+    def arm(self, name: str) -> None:
+        if name not in PROFILES:
+            raise ValueError(f"Bilinmeyen hata profili: {name}")
+        self.profile = PROFILES[name]
+        self.calls.clear()
+        self._pending_corrupt = False
+
+
+class WebTracerHook(TracerHook):
+    """Önemli hook olaylarını canlı oturum akışına da yansıtan TracerHook."""
+
+    def __init__(
+        self,
+        out_dir: Path | str,
+        run_id: str,
+        session: WebSession,
+        hub: Hub,
+    ) -> None:
+        super().__init__(out_dir=out_dir, run_id=run_id)
+        self.session = session
+        self.hub = hub
+
+    def log(self, event: str, step: int = 0, **data: Any) -> None:
+        super().log(event, step=step, **data)
+        if event in TRACKED_HOOK_EVENTS:
+            self.session.add_hook_event(event, {"step": step, **data}, time.time())
+            self.hub.publish_snapshot(self.session)
+
+
+class ExtensionSyncHook(BaseHook):
+    """Çalışma sürerken gelen eklenti aç/kapa isteklerini before_llm'de uygular."""
+
+    name = "extension_sync"
+
+    def __init__(
+        self,
+        session: WebSession,
+        ext_mgr: ExtensionManager,
+        hub: Hub,
+    ) -> None:
+        self.session = session
+        self.ext_mgr = ext_mgr
+        self.hub = hub
+
+    def before_llm(
+        self, ctx: RunContext, messages: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        toggles = self.session.drain_ext_toggles()
+        if not toggles:
+            return messages
+        for ext_name, active in toggles:
+            try:
+                if active:
+                    self.ext_mgr.activate(ext_name)
+                else:
+                    self.ext_mgr.deactivate(ext_name)
+            except Exception as exc:
+                self.session.add_note(f"Eklenti güncellenemedi ({ext_name}): {exc}")
+        with self.session.lock:
+            self.session.active_exts = set(self.ext_mgr.active_names())
+        self.hub.publish_snapshot(self.session)
+        return messages
+
+
+class WebEventsHook(BaseHook):
+    """Her LLM ve araç adımında canlı token/snapshot güncellemesi yayınlar."""
+
+    name = "web_events"
+
+    def __init__(self, session: WebSession, hub: Hub) -> None:
+        self.session = session
+        self.hub = hub
+
+    def after_llm(self, ctx: RunContext, response: LLMResponse) -> None:
+        with self.session.lock:
+            if response.prompt_tokens:
+                self.session.last_prompt_tokens = response.prompt_tokens
+            self.session.state.step = ctx.step
+            self.session.state.prompt_tokens = ctx.prompt_tokens
+            self.session.state.completion_tokens = ctx.completion_tokens
+        self.hub.publish_snapshot(self.session)
+
+    def after_tool(
+        self, ctx: RunContext, call: ToolCall, result: ToolResult
+    ) -> ToolResult:
+        self.hub.publish_snapshot(self.session)
+        return result
+
+
+@dataclass
+class WebSession:
+    id: str
+    title: str
+    model: str
+    perm: str
+    status: str
+    created: float
+    session_path: Path
+    state: TaskState
+    condition: str = "full"
+    active_exts: set[str] = field(default_factory=lambda: {"fs_core", "memory_fts"})
+    always_allowed: set[str] = field(default_factory=set)
+    hook_events: list[dict[str, Any]] = field(default_factory=list)
+    notes: list[dict[str, Any]] = field(default_factory=list)
+    tui_extra: list[dict[str, Any]] = field(default_factory=list)
+    pending_approval: dict[str, Any] | None = None
+    pending_escalation: dict[str, Any] | None = None
+    running: bool = False
+    fault: ArmableFaultHook = field(default_factory=ArmableFaultHook)
+    pending_ext_toggles: list[tuple[str, bool]] = field(default_factory=list)
+    last_prompt_tokens: int = 0
+    lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
+    approval_event: threading.Event | None = field(default=None, repr=False)
+    approval_decision: str | None = field(default=None, repr=False)
+    escalation_event: threading.Event | None = field(default=None, repr=False)
+    escalation_result: tuple[Literal["continue", "abort"], str] | None = field(
+        default=None, repr=False
+    )
+
+    def add_hook_event(self, event: str, data: dict[str, Any], ts: float) -> None:
+        with self.lock:
+            self.hook_events.append(
+                {
+                    "id": f"hk_{uuid.uuid4().hex[:8]}",
+                    "event": event,
+                    "data": data,
+                    "ts": ts,
+                }
+            )
+
+    def add_note(self, text: str) -> None:
+        with self.lock:
+            self.notes.append({"ts": time.time(), "text": text})
+
+    def add_tui_entry(self, title: str, color: str, body: str) -> None:
+        with self.lock:
+            self.tui_extra.append(
+                {"ts": time.time(), "title": title, "color": color, "body": body}
+            )
+
+    def queue_ext_toggle(self, name: str, active: bool) -> None:
+        with self.lock:
+            self.pending_ext_toggles.append((name, active))
+
+    def drain_ext_toggles(self) -> list[tuple[str, bool]]:
+        with self.lock:
+            items = list(self.pending_ext_toggles)
+            self.pending_ext_toggles.clear()
+            return items
+
+
+class SessionManager:
+    """RumiAxis web oturumlarını, ajan çalıştırmalarını ve snapshot üretimini yönetir."""
+
+    def __init__(
+        self,
+        config_path: str | Path = "configs/full.yaml",
+        llm_factory: Callable[[str], LLMClient] | None = None,
+    ) -> None:
+        self.config_path = Path(config_path).resolve()
+        self.root = self.config_path.parent.parent
+        self.cfg: dict[str, Any] = yaml.safe_load(
+            self.config_path.read_text(encoding="utf-8")
+        )
+        self._llm_factory = llm_factory
+
+        web_cfg = self.cfg.get("web", {})
+        storage_cfg = self.cfg.get("storage", {})
+
+        self.workspace_dir = (self.root / web_cfg.get("workspace_dir", "workspace")).resolve()
+        self.state_dir = (self.root / web_cfg.get("state_dir", "experiments/results/web")).resolve()
+        self.sessions_dir = self.state_dir / "sessions"
+        self.index_path = self.state_dir / "sessions.json"
+        self.db_path = (
+            self.root / storage_cfg.get("db_path", "experiments/results/rumiaxis.db")
+        ).resolve()
+        self.traces_dir = (
+            self.root / storage_cfg.get("traces_dir", "experiments/results/traces")
+        ).resolve()
+        self.approval_timeout_s = float(web_cfg.get("approval_timeout_s", 600))
+        self.vram_label = str(web_cfg.get("vram_label", "8 GB VRAM"))
+        self.run_pytest_on_write = bool(web_cfg.get("run_pytest_on_write", False))
+        self.mcp_configs: list[dict[str, Any]] = list(self.cfg.get("mcp_servers") or [])
+
+        self.workspace_dir.mkdir(parents=True, exist_ok=True)
+        self.sessions_dir.mkdir(parents=True, exist_ok=True)
+        self.traces_dir.mkdir(parents=True, exist_ok=True)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+
+        # SQLite tablolarını başlangıçta garanti et ve bağlantıları hemen kapat.
+        CheckpointStore(self.db_path).close()
+        PersistentMemory(self.db_path).close()
+        EpisodicMemory(self.db_path).close()
+
+        self.hub = Hub(self.build_snapshot)
+        self._lock = threading.RLock()
+        self._run_lock = threading.Lock()
+        self._sessions: dict[str, WebSession] = {}
+        self._ext_catalog_meta = self._compute_ext_catalog_meta()
+        self._load_sessions()
+
+    def _compute_ext_catalog_meta(self) -> list[dict[str, Any]]:
+        dummy_ctx = RunContext(run_id="_meta", goal="", workdir=self.workspace_dir)
+        dummy_state = TaskState(task_id="_meta", goal="")
+        dummy_wm = WorkingMemory(dummy_state)
+        dummy_pm = PersistentMemory(":memory:")
+        try:
+            builtins = [
+                FsCoreExtension(),
+                MemoryExtension(dummy_wm, dummy_pm),
+                ShellSandboxExtension(),
+            ]
+            items: list[dict[str, Any]] = []
+            for ext in builtins:
+                reg = ToolRegistry()
+                for spec in ext.tools(dummy_ctx):
+                    reg.add(spec)
+                frag = ext.prompt_fragment()
+                schemas_json = json.dumps(reg.schemas(), ensure_ascii=False)
+                tokens = max(1, (len(frag) + len(schemas_json)) // 4)
+                items.append(
+                    {
+                        "id": ext.name,
+                        "name": ext.name,
+                        "desc": ext.summary,
+                        "tokens": tokens,
+                        "locked": ext.name == "fs_core",
+                    }
+                )
+        finally:
+            dummy_pm.close()
+
+        for mc in self.mcp_configs:
+            name = str(mc["name"])
+            items.append(
+                {
+                    "id": name,
+                    "name": name,
+                    "desc": str(mc.get("summary", "Harici stdio MCP sunucusu")),
+                    "tokens": int(mc.get("tokens_estimate", 890)),
+                    "locked": False,
+                }
+            )
+        return items
+
+    def _load_sessions(self) -> None:
+        if not self.index_path.exists():
+            return
+        try:
+            raw = json.loads(self.index_path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        store = CheckpointStore(self.db_path)
+        try:
+            for item in raw:
+                sid = str(item["id"])
+                loaded_state = store.load_latest(sid)
+                if loaded_state is None:
+                    loaded_state = TaskState(task_id=sid, goal=str(item.get("title", "")))
+                status = str(item.get("status", "hazır"))
+                if status in ("çalışıyor", "onay bekliyor"):
+                    status = "hazır"
+                sess = WebSession(
+                    id=sid,
+                    title=str(item.get("title", DEFAULT_SESSION_TITLE)),
+                    model=str(item.get("model", self.default_model)),
+                    perm=str(item.get("perm", "smart")),
+                    status=status,
+                    created=float(item.get("created", time.time())),
+                    session_path=self.sessions_dir / f"session_{sid}.jsonl",
+                    state=loaded_state,
+                    condition=str(item.get("condition", "full"))
+                    if item.get("condition") in ABLATION_FLAGS
+                    else "full",
+                    active_exts=set(item.get("active_exts") or ["fs_core", "memory_fts"]),
+                )
+                sess.hook_events = self._load_trace_hook_events(sid)
+                self._sessions[sid] = sess
+        finally:
+            store.close()
+
+    def _load_trace_hook_events(self, session_id: str) -> list[dict[str, Any]]:
+        trace_path = self.traces_dir / f"trace_{session_id}.jsonl"
+        if not trace_path.exists():
+            return []
+        events: list[dict[str, Any]] = []
+        for idx, line in enumerate(trace_path.read_text(encoding="utf-8").splitlines()):
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            ev = rec.get("event")
+            if ev in TRACKED_HOOK_EVENTS:
+                data = {
+                    k: v
+                    for k, v in rec.items()
+                    if k not in ("run_id", "ts", "event")
+                }
+                events.append(
+                    {
+                        "id": f"hk_{session_id}_{idx}",
+                        "event": ev,
+                        "data": data,
+                        "ts": float(rec.get("ts", 0.0)),
+                    }
+                )
+        return events
+
+    def _save_index(self) -> None:
+        with self._lock:
+            ordered = sorted(
+                self._sessions.values(), key=lambda s: s.created, reverse=True
+            )
+            data = [
+                {
+                    "id": s.id,
+                    "title": s.title,
+                    "model": s.model,
+                    "perm": s.perm,
+                    "status": s.status,
+                    "created": s.created,
+                    "condition": s.condition,
+                    "active_exts": sorted(s.active_exts),
+                }
+                for s in ordered
+            ]
+        self.index_path.parent.mkdir(parents=True, exist_ok=True)
+        self.index_path.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
+    @property
+    def default_model(self) -> str:
+        return str(self.cfg.get("model", {}).get("name", "qwen3.5:4b"))
+
+    @property
+    def ollama_host(self) -> str:
+        return str(self.cfg.get("model", {}).get("host", "http://localhost:11434")).rstrip("/")
+
+    @property
+    def num_ctx(self) -> int:
+        return int(self.cfg.get("model", {}).get("num_ctx", 8192))
+
+    def _make_llm(self, model_name: str) -> LLMClient:
+        if self._llm_factory is not None:
+            return self._llm_factory(model_name)
+        m = self.cfg.get("model", {})
+        return OllamaClient(
+            model=model_name,
+            host=self.ollama_host,
+            num_ctx=int(m.get("num_ctx", 8192)),
+            temperature=float(m.get("temperature", 0.2)),
+            timeout=float(m.get("timeout", 300)),
+            think=m.get("think"),
+        )
+
+    def list_sessions(self) -> list[dict[str, Any]]:
+        with self._lock:
+            ordered = sorted(
+                self._sessions.values(), key=lambda s: s.created, reverse=True
+            )
+            return [
+                {
+                    "id": s.id,
+                    "title": s.title,
+                    "status": s.status,
+                    "model": s.model,
+                    "steps": s.state.step,
+                }
+                for s in ordered
+            ]
+
+    def get_session(self, session_id: str) -> WebSession:
+        with self._lock:
+            sess = self._sessions.get(session_id)
+        if sess is None:
+            raise KeyError(f"Bilinmeyen oturum: {session_id}")
+        return sess
+
+    def create(
+        self, model: str | None = None, perm: str = "smart"
+    ) -> WebSession:
+        sid = f"rumi_{uuid.uuid4().hex[:6]}"
+        chosen_model = model or self.default_model
+        chosen_perm = perm if perm in ("smart", "auto", "chat") else "smart"
+        sess = WebSession(
+            id=sid,
+            title=DEFAULT_SESSION_TITLE,
+            model=chosen_model,
+            perm=chosen_perm,
+            status="hazır",
+            created=time.time(),
+            session_path=self.sessions_dir / f"session_{sid}.jsonl",
+            state=TaskState(task_id=sid, goal=""),
+        )
+        with self._lock:
+            self._sessions[sid] = sess
+        self._save_index()
+        return sess
+
+    def _safe_workspace_file(self, rel: str) -> Path | None:
+        base = self.workspace_dir.resolve()
+        try:
+            full = (base / rel).resolve()
+        except Exception:
+            return None
+        if base not in full.parents or not full.is_file():
+            return None
+        return full
+
+    def list_workspace_files(self, limit: int = 300) -> list[str]:
+        base = self.workspace_dir.resolve()
+        base.mkdir(parents=True, exist_ok=True)
+        out: list[str] = []
+        for p in sorted(base.rglob("*")):
+            if not p.is_file():
+                continue
+            rel_parts = p.relative_to(base).parts
+            if any(part.startswith(".") or part == "__pycache__" for part in rel_parts):
+                continue
+            out.append(p.relative_to(base).as_posix())
+            if len(out) >= limit:
+                break
+        return out
+
+    def submit(
+        self,
+        session_id: str,
+        text: str,
+        attachments: list[str] | None = None,
+        model: str | None = None,
+        perm: str | None = None,
+    ) -> WebSession:
+        session = self.get_session(session_id)
+        cleaned = text.strip()
+        if not cleaned:
+            raise ValueError("Boş görev gönderilemez")
+
+        if cleaned == "/audit":
+            return self.start_audit(session_id, model=model)
+
+        if not self._run_lock.acquire(blocking=False):
+            raise BusyError("Başka bir görev çalışıyor")
+
+        display_text = cleaned
+        goal_body = cleaned
+        if goal_body.startswith("/plan "):
+            rest = goal_body[len("/plan ") :].strip()
+            goal_body = (
+                "Önce set_plan aracıyla görevi alt görevlere ayır, "
+                f"her alt görev bitince complete_subtask çağır. Görev: {rest}"
+            )
+        elif goal_body == "/plan":
+            goal_body = (
+                "Önce set_plan aracıyla görevi alt görevlere ayır, "
+                "her alt görev bitince complete_subtask çağır."
+            )
+
+        att_blocks: list[str] = []
+        for rel in attachments or []:
+            fp = self._safe_workspace_file(rel)
+            if fp is None:
+                continue
+            try:
+                snippet = fp.read_text(encoding="utf-8", errors="replace")[:2000]
+            except Exception:
+                continue
+            att_blocks.append(f"--- {rel} ---\n{snippet}")
+
+        full_goal = goal_body
+        if att_blocks:
+            full_goal = f"{goal_body}\n\nBağlam dosyaları:\n" + "\n\n".join(att_blocks)
+
+        with session.lock:
+            if model:
+                session.model = model
+            if perm in ("smart", "auto", "chat"):
+                session.perm = perm
+            if session.title == DEFAULT_SESSION_TITLE:
+                session.title = display_text[:48]
+            session.running = True
+            session.status = "çalışıyor"
+
+        self._save_index()
+        self.hub.publish_snapshot(session)
+
+        t = threading.Thread(
+            target=self._run_worker,
+            args=(session, full_goal, display_text),
+            daemon=True,
+            name=f"rumiaxis-run-{session.id}",
+        )
+        t.start()
+        return session
+
+    def _run_worker(self, session: WebSession, full_goal: str, display_text: str) -> None:
+        store: CheckpointStore | None = None
+        pm: PersistentMemory | None = None
+        episodic: EpisodicMemory | None = None
+        mcp_exts: list[McpBridgeExtension] = []
+        try:
+            tree = SessionTree(path=session.session_path)
+            ui = WebSocketBridge(
+                publish_fn=lambda msg: self.hub.publish_event(session.id, msg),
+                approval_timeout_s=self.approval_timeout_s,
+                session=session,
+                on_state_change=lambda: self.hub.publish_snapshot(session),
+            )
+
+            # Kullanıcı düğümünü her çalışmada biz ekleriz; böylece takip mesajları
+            # aynı SessionTree'de devam eder ve AgentLoop tekrar eklemez.
+            user_node = tree.append(
+                "user",
+                {"role": "user", "content": full_goal},
+                meta={"display": display_text},
+            )
+            ui.on_event(user_node)
+
+            ctx = RunContext(run_id=session.id, goal=full_goal, workdir=self.workspace_dir)
+            with session.lock:
+                session.state.goal = full_goal
+                session.state.status = "running"
+
+            wm = WorkingMemory(session.state)
+            llm = self._make_llm(session.model)
+            tracer = WebTracerHook(self.traces_dir, session.id, session, self.hub)
+            events_hook = WebEventsHook(session, self.hub)
+            max_steps = int(self.cfg.get("loop", {}).get("max_steps", 25))
+
+            if session.perm == "chat":
+                loop = AgentLoop(
+                    llm=llm,
+                    registry=ToolRegistry(),
+                    session=tree,
+                    ui=ui,
+                    hooks=[tracer, events_hook],
+                    ext_manager=None,
+                )
+                res = loop.run(ctx, max_steps=max_steps)
+            else:
+                flags = ABLATION_FLAGS.get(session.condition, ABLATION_FLAGS["full"])
+                store = CheckpointStore(self.db_path) if flags["use_memory"] else None
+                pm = PersistentMemory(self.db_path) if flags["use_memory"] else None
+                episodic = (
+                    EpisodicMemory(self.db_path)
+                    if (flags["use_memory"] and session.condition == "full")
+                    else None
+                )
+
+                registry = ToolRegistry()
+                ext_mgr = ExtensionManager(ctx, registry)
+                ext_mgr.register(FsCoreExtension())
+                if flags["use_memory"] and pm is not None:
+                    ext_mgr.register(MemoryExtension(wm, pm))
+                ext_mgr.register(ShellSandboxExtension())
+
+                for mc in self.mcp_configs:
+                    mext = McpBridgeExtension(
+                        name=str(mc["name"]),
+                        command=[str(x) for x in mc.get("command", [])],
+                        summary=str(mc.get("summary", "Harici stdio MCP sunucusu")),
+                        always_active=False,
+                    )
+                    mcp_exts.append(mext)
+                    ext_mgr.register(mext)
+
+                desired_exts = set(session.active_exts)
+                for ename in sorted(desired_exts):
+                    if ename in ext_mgr.catalog() and not ext_mgr.is_active(ename):
+                        try:
+                            ext_mgr.activate(ename)
+                        except Exception as exc:
+                            session.add_note(f"Eklenti etkinleştirilemedi ({ename}): {exc}")
+
+                ro_names = set(
+                    self.cfg.get("auditor", {}).get(
+                        "readonly_tools", ["read_file", "list_files", "calculator"]
+                    )
+                )
+                ro_reg = registry.subset(ro_names)
+
+                rec_cfg = self.cfg.get("recovery", {})
+                policy = Policy(
+                    max_transient_retries=int(rec_cfg.get("max_transient_retries", 3)),
+                    max_schema_retries=int(rec_cfg.get("max_schema_retries", 2)),
+                    max_logic_retries=int(rec_cfg.get("max_logic_retries", 2)),
+                    max_replans=int(rec_cfg.get("max_replans", 2)),
+                    backoff_base_s=float(rec_cfg.get("backoff_base_s", 1.0)),
+                )
+                keep_turns = int(self.cfg.get("memory", {}).get("keep_last_turns", 4))
+                aud_cfg = self.cfg.get("auditor", {})
+                aud_max_steps = int(aud_cfg.get("max_steps", 4))
+                aud_fail_closed = bool(aud_cfg.get("fail_closed", True))
+                aud_structured = bool(aud_cfg.get("structured_json", True))
+
+                hooks: list[Any] = [session.fault]
+                if flags["use_recovery"]:
+                    hooks.append(LoopGuardHook(max_repeat=int(rec_cfg.get("max_repeat", 3))))
+                if flags["use_auditor"]:
+                    hooks.append(
+                        CodeVerifierHook(
+                            run_pytest=self.run_pytest_on_write,
+                            tracer=tracer,
+                        )
+                    )
+                    hooks.append(
+                        AuditorHook(
+                            Auditor(
+                                llm,
+                                ro_reg,
+                                max_steps=aud_max_steps,
+                                fail_closed=aud_fail_closed,
+                                structured_json=aud_structured,
+                            ),
+                            wm,
+                            tracer=tracer,
+                        )
+                    )
+                if flags["use_recovery"]:
+                    hooks.append(
+                        RecoveryHook(
+                            registry,
+                            wm,
+                            ui,
+                            policy=policy,
+                            tracer=tracer,
+                            session=tree,
+                        )
+                    )
+                if flags["use_memory"] and store is not None:
+                    hooks.append(WorkingMemoryHook(wm, keep_last_turns=keep_turns))
+                    hooks.append(CheckpointHook(store, session.state, tree))
+                hooks.extend(
+                    [
+                        tracer,
+                        ExtensionSyncHook(session, ext_mgr, self.hub),
+                        events_hook,
+                    ]
+                )
+
+                system_prompt = DEFAULT_SYSTEM
+                if episodic is not None:
+                    similar = episodic.recall_similar(full_goal, k=2)
+                    if similar:
+                        hint_lines = ["Benzer geçmiş deneyimler:"]
+                        for ep in similar:
+                            hint_lines.append(
+                                f"- [{ep.outcome}] {ep.goal[:80]} -> {ep.lesson[:140]}"
+                            )
+                        system_prompt = DEFAULT_SYSTEM + "\n\n" + "\n".join(hint_lines)
+
+                loop = AgentLoop(
+                    llm=llm,
+                    registry=registry,
+                    session=tree,
+                    ui=ui,
+                    hooks=hooks,
+                    ext_manager=ext_mgr,
+                    system_prompt=system_prompt,
+                )
+                res = loop.run(ctx, max_steps=max_steps)
+
+                # Ders çıkarımı ve episodik kayıt
+                if episodic is not None:
+                    lesson = (res.final or "").strip()[:140]
+                    for node in reversed(tree.active_path()):
+                        if node.kind == "tool" and not node.meta.get("ok", True):
+                            err_msg = str(
+                                node.meta.get("error") or node.meta.get("error_type") or ""
+                            )
+                            if err_msg:
+                                lesson = err_msg[:140]
+                                break
+                    if not lesson:
+                        lesson = f"Durum: {res.stopped_by}"
+                    episodic.record(
+                        session.id,
+                        display_text[:200],
+                        res.stopped_by,
+                        res.steps,
+                        lesson,
+                    )
+                with session.lock:
+                    session.active_exts = set(ext_mgr.active_names())
+
+            status_map = {
+                "done": "tamam",
+                "max_steps": "adım sınırı",
+                "escalated": "eskalasyon",
+            }
+            with session.lock:
+                session.status = status_map.get(res.stopped_by, res.stopped_by)
+                session.state.status = res.stopped_by
+                session.state.head_node_id = res.head_node_id
+        except Exception as exc:
+            with session.lock:
+                session.status = "hata"
+            session.add_note(f"⚠️ LLM/çalışma hatası: {exc}")
+        finally:
+            for mext in mcp_exts:
+                with contextlib.suppress(Exception):
+                    mext.close()
+            if store is not None:
+                with contextlib.suppress(Exception):
+                    store.close()
+            if pm is not None:
+                with contextlib.suppress(Exception):
+                    pm.close()
+            if episodic is not None:
+                with contextlib.suppress(Exception):
+                    episodic.close()
+            with session.lock:
+                session.running = False
+            self._save_index()
+            self._run_lock.release()
+            self.hub.publish_snapshot(session)
+
+    def start_audit(self, session_id: str, model: str | None = None) -> WebSession:
+        session = self.get_session(session_id)
+        if not self._run_lock.acquire(blocking=False):
+            raise BusyError("Başka bir görev çalışıyor")
+
+        with session.lock:
+            if model:
+                session.model = model
+            session.running = True
+            session.status = "çalışıyor"
+
+        self.hub.publish_snapshot(session)
+        t = threading.Thread(
+            target=self._audit_worker,
+            args=(session,),
+            daemon=True,
+            name=f"rumiaxis-audit-{session.id}",
+        )
+        t.start()
+        return session
+
+    def _audit_worker(self, session: WebSession) -> None:
+        try:
+            done_tasks = [t for t in session.state.plan if t.status == "done"]
+            if not done_tasks:
+                session.add_note("Denetlenecek tamamlanmış alt görev bulunamadı.")
+                session.add_tui_entry(
+                    "AuditorHook (/audit)",
+                    "emerald",
+                    "Denetlenecek tamamlanmış alt görev yok.",
+                )
+                with session.lock:
+                    session.status = "tamam"
+                return
+
+            ctx = RunContext(run_id=session.id, goal=session.state.goal, workdir=self.workspace_dir)
+            reg = ToolRegistry()
+            for spec in FsCoreExtension().tools(ctx):
+                reg.add(spec)
+            ro_reg = reg.subset({"read_file", "list_files", "calculator"})
+            llm = self._make_llm(session.model)
+            auditor = Auditor(
+                llm,
+                ro_reg,
+                max_steps=int(self.cfg.get("auditor", {}).get("max_steps", 4)),
+            )
+
+            lines: list[str] = []
+            for sub in done_tasks:
+                verdict = auditor.verify(sub.description, sub.result, subtask_id=sub.id)
+                session.add_hook_event(
+                    "audit",
+                    {
+                        "step": session.state.step,
+                        "subtask_id": sub.id,
+                        "passed": verdict.passed,
+                        "reason": verdict.reason,
+                        "conclusive": verdict.conclusive,
+                    },
+                    time.time(),
+                )
+                lines.append(
+                    f"#{sub.id} {sub.description}: pass={str(verdict.passed).lower()} · {verdict.reason}"
+                )
+                self.hub.publish_snapshot(session)
+
+            session.add_tui_entry("AuditorHook (/audit)", "emerald", "\n".join(lines))
+            with session.lock:
+                session.status = "tamam"
+        except Exception as exc:
+            with session.lock:
+                session.status = "hata"
+            session.add_note(f"⚠️ Denetim hatası: {exc}")
+        finally:
+            with session.lock:
+                session.running = False
+            self._save_index()
+            self._run_lock.release()
+            self.hub.publish_snapshot(session)
+
+    def resolve_approval(self, session_id: str, request_id: str, decision: str) -> bool:
+        session = self.get_session(session_id)
+        if decision not in ("approve_once", "approve_session", "once", "always", "deny"):
+            raise ValueError(f"Geçersiz karar: {decision}")
+        with session.lock:
+            pending = session.pending_approval
+            ev = session.approval_event
+            if pending is None or pending.get("request_id") != request_id or ev is None:
+                return False
+            session.approval_decision = decision
+            ev.set()
+        return True
+
+    def resolve_escalation(
+        self, session_id: str, request_id: str, action: str, guidance: str = ""
+    ) -> bool:
+        session = self.get_session(session_id)
+        if action not in ("continue", "abort"):
+            raise ValueError(f"Geçersiz eskalasyon aksiyonu: {action}")
+        with session.lock:
+            pending = session.pending_escalation
+            ev = session.escalation_event
+            if pending is None or pending.get("request_id") != request_id or ev is None:
+                return False
+            act: Literal["continue", "abort"] = "continue" if action == "continue" else "abort"
+            session.escalation_result = (act, guidance)
+            ev.set()
+        return True
+
+    def toggle_htn(self, session_id: str, task_id: int) -> WebSession:
+        session = self.get_session(session_id)
+        if task_id == 0:
+            return session
+        with session.lock:
+            planner = HTNPlanner(session.state)
+            sub = planner.get(task_id)
+            if sub is not None:
+                sub.status = "open" if sub.status == "done" else "done"
+                planner._rollup_parents(sub.parent_id)
+                store = CheckpointStore(self.db_path)
+                try:
+                    store.save(session.state)
+                finally:
+                    store.close()
+        self.hub.publish_snapshot(session)
+        return session
+
+    def list_extensions(self, session_id: str | None = None) -> list[dict[str, Any]]:
+        active_set: set[str] | None = None
+        if session_id is not None:
+            active_set = set(self.get_session(session_id).active_exts)
+        return [
+            {
+                "id": m["id"],
+                "name": m["name"],
+                "desc": m["desc"],
+                "tokens": m["tokens"],
+                "active": (m["id"] in active_set)
+                if active_set is not None
+                else (m["id"] in {"fs_core", "memory_fts"}),
+                "locked": m["locked"],
+            }
+            for m in self._ext_catalog_meta
+        ]
+
+    def toggle_extension(
+        self, session_id: str, name: str, active: bool | None = None
+    ) -> WebSession:
+        session = self.get_session(session_id)
+        meta = next((m for m in self._ext_catalog_meta if m["id"] == name), None)
+        if meta is None:
+            raise KeyError(f"Bilinmeyen eklenti: {name}")
+        if meta["locked"]:
+            raise ValueError(f"'{name}' eklentisi kilitli ve değiştirilemez.")
+        with session.lock:
+            next_active = (name not in session.active_exts) if active is None else active
+            if next_active:
+                session.active_exts.add(name)
+            else:
+                session.active_exts.discard(name)
+            if session.running:
+                session.queue_ext_toggle(name, next_active)
+        self._save_index()
+        self.hub.publish_snapshot(session)
+        return session
+
+    def checkout(
+        self,
+        session_id: str,
+        node_id: str,
+        branch_summary: str | None = None,
+    ) -> WebSession:
+        session = self.get_session(session_id)
+        summary = (branch_summary or "").strip() or "Kullanıcı bu düğüme geri sardı"
+        with session.lock:
+            if session.running:
+                raise BusyError("Görev çalışırken dallanma yapılamaz")
+            tree = SessionTree(path=session.session_path)
+            node = tree.checkout(node_id, branch_summary=summary)
+            session.state.head_node_id = node.node_id
+        self.hub.publish_snapshot(session)
+        return session
+
+    def query_memory(
+        self,
+        tier: str,
+        q: str = "",
+        session_id: str | None = None,
+        limit: int = 20,
+    ) -> list[Any]:
+        query = (q or "").strip()
+        if tier == "working":
+            if session_id:
+                sess = self.get_session(session_id)
+                lines = WorkingMemory(sess.state).render().splitlines()
+            else:
+                sessions = self.list_sessions()
+                if not sessions:
+                    return []
+                sess = self.get_session(sessions[0]["id"])
+                lines = WorkingMemory(sess.state).render().splitlines()
+            if query:
+                ql = query.lower()
+                lines = [ln for ln in lines if ql in ln.lower()]
+            return lines
+        if tier == "fts":
+            if not query:
+                return self._read_fts_memories(limit)
+            pm = PersistentMemory(self.db_path)
+            try:
+                hits = pm.search(query, k=limit)
+            finally:
+                pm.close()
+            return [{"kind": "fact", "text": h} for h in hits]
+        if tier == "episodic":
+            if not query:
+                return self._read_episodic_memories(limit)
+            ep_mem = EpisodicMemory(self.db_path)
+            try:
+                hits = ep_mem.recall_similar(query, k=limit)
+            finally:
+                ep_mem.close()
+            return [
+                {
+                    "outcome": ep.outcome,
+                    "steps": ep.steps,
+                    "goal": ep.goal,
+                    "lesson": ep.lesson,
+                }
+                for ep in hits
+            ]
+        raise ValueError(f"Geçersiz bellek katmanı: {tier}")
+
+    def reset(self, session_id: str) -> WebSession:
+        session = self.get_session(session_id)
+        with session.lock:
+            if session.running:
+                raise BusyError("Görev çalışırken oturum sıfırlanamaz")
+            if session.session_path.exists():
+                bak = session.session_path.with_name(
+                    f"{session.session_path.name}.bak.{int(time.time())}"
+                )
+                session.session_path.rename(bak)
+            session.state = TaskState(task_id=session.id, goal="")
+            session.hook_events.clear()
+            session.notes.clear()
+            session.tui_extra.clear()
+            session.always_allowed.clear()
+            session.last_prompt_tokens = 0
+            session.status = "hazır"
+        self._save_index()
+        self.hub.publish_snapshot(session)
+        return session
+
+    def arm_fault(self, session_id: str, profile: str = "transient") -> WebSession:
+        session = self.get_session(session_id)
+        session.fault.arm(profile)
+        session.add_tui_entry(
+            "FaultInjectorHook",
+            "amber",
+            f"'{profile}' hata profili silahlandırıldı.",
+        )
+        self.hub.publish_snapshot(session)
+        return session
+
+    def set_condition(self, session_id: str, condition: str) -> WebSession:
+        if condition not in ABLATION_FLAGS:
+            raise ValueError(f"Geçersiz ablasyon koşulu: {condition}")
+        session = self.get_session(session_id)
+        flags = ABLATION_FLAGS[condition]
+        with session.lock:
+            session.condition = condition
+            if flags["use_memory"]:
+                session.active_exts.add("memory_fts")
+            else:
+                session.active_exts.discard("memory_fts")
+                session.active_exts.discard("shell_sandbox")
+                for mc in self.mcp_configs:
+                    session.active_exts.discard(str(mc["name"]))
+        self._save_index()
+        self.hub.publish_snapshot(session)
+        return session
+
+    def save_uploaded_file(self, filename: str, content: bytes) -> str:
+        raw_name = Path(filename or "upload.txt").name.strip()
+        safe_name = "".join(
+            ch for ch in raw_name if ch not in '<>:"/\\|?*\x00'
+        ).strip(". ")
+        if not safe_name:
+            safe_name = f"upload_{uuid.uuid4().hex[:6]}.txt"
+        base = self.workspace_dir.resolve()
+        base.mkdir(parents=True, exist_ok=True)
+        dest = (base / safe_name).resolve()
+        if base not in dest.parents:
+            raise ValueError("Geçersiz dosya adı")
+        dest.write_bytes(content)
+        return dest.relative_to(base).as_posix()
+
+    def run_tui_command(self, session_id: str, command: str) -> dict[str, Any]:
+        session = self.get_session(session_id)
+        cmd = command.strip()
+        if not cmd:
+            return self.build_snapshot(session)
+
+        if cmd == "/plan":
+            body = HTNPlanner(session.state).render_tree()
+            session.add_tui_entry("HTN Görev Ağacı (/plan)", "cyan", body)
+        elif cmd == "/ext":
+            lines = [
+                f"- {m['name']} [{'AKTİF' if m['id'] in session.active_exts else 'pasif'}] (+{m['tokens']}t)"
+                for m in self._ext_catalog_meta
+            ]
+            session.add_tui_entry("Eklenti Kataloğu (/ext)", "cyan", "\n".join(lines))
+        elif cmd == "/tree":
+            snap = self.build_snapshot(session)
+            if snap["nodes"]:
+                lines = [
+                    f"{n['parent'] or 'root'} -> {n['id']} ({n['branch']})"
+                    for n in snap["nodes"]
+                ]
+                body = "\n".join(lines)
+            else:
+                body = "(oturum ağacı boş)"
+            session.add_tui_entry("SessionTree (/tree)", "emerald", body)
+        elif cmd == "/audit":
+            audits = [e for e in session.hook_events if e["event"] in ("audit", "code_audit")]
+            if audits:
+                lines = []
+                for e in audits[-5:]:
+                    d = e["data"]
+                    passed = d.get("passed", True)
+                    reason = d.get("reason", "")
+                    lines.append(f"[{e['event']}] pass={str(passed).lower()} · {reason}")
+                body = "\n".join(lines)
+            else:
+                body = "Henüz denetim yok."
+            session.add_tui_entry("AuditorHook (/audit)", "emerald", body)
+        else:
+            session.add_tui_entry("Kullanıcı", "blue", cmd)
+            self.submit(session_id, cmd)
+
+        self.hub.publish_snapshot(session)
+        return self.build_snapshot(session)
+
+    def _read_fts_memories(self, limit: int = 20) -> list[dict[str, str]]:
+        try:
+            with contextlib.closing(sqlite3.connect(str(self.db_path))) as conn:
+                rows = conn.execute(
+                    "SELECT kind, text FROM memories ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            return [{"kind": str(r[0]), "text": str(r[1])} for r in rows]
+        except sqlite3.OperationalError:
+            return []
+
+    def _read_episodic_memories(self, limit: int = 10) -> list[dict[str, Any]]:
+        try:
+            with contextlib.closing(sqlite3.connect(str(self.db_path))) as conn:
+                rows = conn.execute(
+                    "SELECT outcome, steps, goal, lesson FROM episodes ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            return [
+                {
+                    "outcome": str(r[0]),
+                    "steps": int(r[1]),
+                    "goal": str(r[2]),
+                    "lesson": str(r[3]),
+                }
+                for r in rows
+            ]
+        except sqlite3.OperationalError:
+            return []
+
+    def _build_feed(
+        self,
+        nodes: list[SessionNode],
+        hook_events: list[dict[str, Any]],
+        notes: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+
+        for n in nodes:
+            if n.kind == "user":
+                text = str(n.meta.get("display") or n.payload.get("content") or "")
+                items.append({"type": "user", "text": text, "ts": n.ts})
+            elif n.kind == "assistant":
+                text = str(n.payload.get("content") or "").strip()
+                if text:
+                    items.append({"type": "assistant", "text": text, "ts": n.ts})
+            elif n.kind == "tool":
+                ok = bool(n.meta.get("ok", True))
+                err_type = str(n.meta.get("error_type") or "")
+                err_msg = str(n.meta.get("error") or "")
+                out_text = str(n.meta.get("output") or n.payload.get("content") or "")
+                if ok:
+                    status = "ok"
+                    raw_summary = out_text
+                elif err_type in ("permission_denied", "silent_wrong", "escalated"):
+                    status = "warn"
+                    raw_summary = f"{err_type}: {err_msg}" if err_msg else err_type
+                else:
+                    status = "error"
+                    raw_summary = f"{err_type}: {err_msg}" if err_msg else err_type
+
+                summary = " ".join(raw_summary.splitlines()).strip()[:90] or "(çıktı yok)"
+                latency_s = float(n.meta.get("latency_s", 0.0))
+                args_str = json.dumps(n.meta.get("arguments", {}), ensure_ascii=False)
+                full_out = (out_text if ok else f"{err_type}: {err_msg}".strip(": "))[:2000]
+                items.append(
+                    {
+                        "type": "tool",
+                        "id": n.node_id,
+                        "name": str(n.meta.get("tool_name", "tool")),
+                        "status": status,
+                        "duration": f"{latency_s:.1f}s",
+                        "summary": summary,
+                        "args": args_str,
+                        "output": full_out,
+                        "ts": n.ts,
+                    }
+                )
+            elif n.kind == "branch_summary":
+                content = str(n.payload.get("content") or "")
+                items.append(
+                    {
+                        "type": "tool",
+                        "id": n.node_id,
+                        "name": "branch_summary (checkout)",
+                        "status": "warn",
+                        "duration": "0.0s",
+                        "summary": " ".join(content.splitlines()).strip()[:90],
+                        "args": "{}",
+                        "output": content[:2000],
+                        "ts": n.ts,
+                    }
+                )
+
+        for ev in hook_events:
+            ename = ev["event"]
+            data = ev["data"]
+            ts = float(ev["ts"])
+            if ename == "recovery":
+                err_t = str(data.get("error_type", ""))
+                act = str(data.get("action", "")).upper()
+                items.append(
+                    {
+                        "type": "tool",
+                        "id": ev["id"],
+                        "name": "RecoveryHook",
+                        "status": "warn",
+                        "duration": "0.0s",
+                        "summary": f"{err_t} -> {act}",
+                        "args": json.dumps(
+                            {"tool": data.get("tool"), "attempt": data.get("attempt")},
+                            ensure_ascii=False,
+                        ),
+                        "output": f"Aksiyon: {act} (replans={data.get('replans', 0)})",
+                        "ts": ts,
+                    }
+                )
+            elif ename == "audit":
+                passed = bool(data.get("passed", True))
+                reason = str(data.get("reason", ""))
+                items.append(
+                    {
+                        "type": "tool",
+                        "id": ev["id"],
+                        "name": "AuditorHook",
+                        "status": "ok" if passed else "error",
+                        "duration": "0.0s",
+                        "summary": f"pass={str(passed).lower()} · {reason}"[:90],
+                        "args": json.dumps(
+                            {"subtask_id": data.get("subtask_id")}, ensure_ascii=False
+                        ),
+                        "output": reason or f"pass={passed}",
+                        "ts": ts,
+                    }
+                )
+            elif ename == "code_audit":
+                passed = bool(data.get("passed", True))
+                reason = str(data.get("reason", ""))
+                items.append(
+                    {
+                        "type": "tool",
+                        "id": ev["id"],
+                        "name": "CodeVerifierHook",
+                        "status": "ok" if passed else "error",
+                        "duration": "0.0s",
+                        "summary": f"{data.get('path', '')} · {reason}"[:90],
+                        "args": json.dumps({"path": data.get("path")}, ensure_ascii=False),
+                        "output": reason,
+                        "ts": ts,
+                    }
+                )
+            elif ename == "branch_recovery":
+                items.append(
+                    {
+                        "type": "tool",
+                        "id": ev["id"],
+                        "name": "SessionTree.checkout",
+                        "status": "warn",
+                        "duration": "0.0s",
+                        "summary": f"-> {data.get('checkout_node_id', '')} ({data.get('reason', '')})"[:90],
+                        "args": json.dumps(
+                            {"checkout_node_id": data.get("checkout_node_id")},
+                            ensure_ascii=False,
+                        ),
+                        "output": f"Temiz kontrol noktasına dallanıldı ({data.get('reason', '')}).",
+                        "ts": ts,
+                    }
+                )
+            elif ename == "escalation":
+                items.append(
+                    {
+                        "type": "tool",
+                        "id": ev["id"],
+                        "name": "Eskalasyon",
+                        "status": "warn",
+                        "duration": "0.0s",
+                        "summary": str(data.get("decision", "escalated"))[:90],
+                        "args": json.dumps(data, ensure_ascii=False),
+                        "output": str(data.get("summary") or data.get("guidance") or ""),
+                        "ts": ts,
+                    }
+                )
+
+        for note in notes:
+            items.append({"type": "assistant", "text": note["text"], "ts": note["ts"]})
+
+        items.sort(key=lambda x: x["ts"])
+        return items
+
+    def _build_htn(self, state: TaskState) -> list[dict[str, Any]]:
+        if not state.plan:
+            return []
+        all_root = all(t.parent_id is None for t in state.plan)
+        out: list[dict[str, Any]] = []
+        if all_root:
+            root_status = "done" if all(t.status == "done" for t in state.plan) else "open"
+            out.append(
+                {
+                    "id": 0,
+                    "parent": None,
+                    "title": (state.goal or "Görev planı")[:80],
+                    "status": root_status,
+                    "deps": [],
+                }
+            )
+            for t in state.plan:
+                out.append(
+                    {
+                        "id": t.id,
+                        "parent": 0,
+                        "title": t.description,
+                        "status": t.status,
+                        "deps": list(t.depends_on),
+                    }
+                )
+        else:
+            for t in state.plan:
+                out.append(
+                    {
+                        "id": t.id,
+                        "parent": t.parent_id,
+                        "title": t.description,
+                        "status": t.status,
+                        "deps": list(t.depends_on),
+                    }
+                )
+        return out
+
+    def _build_tui(
+        self,
+        session: WebSession,
+        nodes: list[SessionNode],
+    ) -> list[dict[str, Any]]:
+        active_list = ", ".join(sorted(session.active_exts)) or "(yok)"
+        passive_list = (
+            ", ".join(
+                m["name"] for m in self._ext_catalog_meta if m["id"] not in session.active_exts
+            )
+            or "(yok)"
+        )
+        header = {
+            "title": f"RumiAxis TUI · {session.model} (num_ctx={self.num_ctx})",
+            "color": "cyan",
+            "body": f"Oturum: {session.id} | Aktif: {active_list} | Pasif: {passive_list}",
+        }
+
+        timed: list[tuple[float, dict[str, Any]]] = []
+        for n in nodes:
+            if n.kind == "user":
+                text = str(n.meta.get("display") or n.payload.get("content") or "")
+                timed.append((n.ts, {"title": "Kullanıcı", "color": "blue", "body": text}))
+            elif n.kind == "assistant":
+                calls = n.payload.get("tool_calls") or []
+                content = str(n.payload.get("content") or "").strip()
+                if calls:
+                    names = ", ".join(c["function"]["name"] for c in calls if "function" in c)
+                    body = f"{content}\nAraç çağrıları: {names}".strip()
+                    timed.append((n.ts, {"title": "Ajan", "color": "violet", "body": body}))
+                elif content:
+                    timed.append((n.ts, {"title": "Nihai Yanıt", "color": "emerald", "body": content}))
+            elif n.kind == "tool":
+                ok = bool(n.meta.get("ok", True))
+                name = str(n.meta.get("tool_name", "tool"))
+                body = str(n.payload.get("content") or "")[:500]
+                timed.append(
+                    (
+                        n.ts,
+                        {
+                            "title": f"Araç: {name}",
+                            "color": "emerald" if ok else "rose",
+                            "body": body,
+                        },
+                    )
+                )
+            elif n.kind == "branch_summary":
+                timed.append(
+                    (
+                        n.ts,
+                        {
+                            "title": "Dal Özeti",
+                            "color": "amber",
+                            "body": str(n.payload.get("content") or ""),
+                        },
+                    )
+                )
+
+        for extra in session.tui_extra:
+            timed.append(
+                (
+                    float(extra["ts"]),
+                    {
+                        "title": extra["title"],
+                        "color": extra["color"],
+                        "body": extra["body"],
+                    },
+                )
+            )
+
+        timed.sort(key=lambda pair: pair[0])
+        return [header, *[entry for _, entry in timed]]
+
+    def build_snapshot(self, session: WebSession) -> dict[str, Any]:
+        with session.lock:
+            tree = SessionTree(path=session.session_path)
+            all_nodes = sorted(tree.nodes.values(), key=lambda x: x.ts)
+            active_ids = {n.node_id for n in tree.active_path()}
+            head_id = tree.head_id
+
+            feed = self._build_feed(all_nodes, list(session.hook_events), list(session.notes))
+            htn = self._build_htn(session.state)
+
+            nodes_out: list[dict[str, Any]] = []
+            for n in all_nodes:
+                branch = "main" if n.node_id in active_ids else "failed"
+                label = f"{n.node_id} · {n.kind}"
+                if n.kind == "tool":
+                    label += f" · {n.meta.get('tool_name', 'tool')}"
+                tok = int(n.meta.get("prompt_tokens", 0)) + int(
+                    n.meta.get("completion_tokens", 0)
+                )
+                content_str = str(n.payload.get("content") or "")
+                if tok == 0:
+                    tok = max(1, len(content_str) // 4) if content_str else 0
+                lat = float(n.meta.get("latency_s", 0.0))
+                detail = content_str[:300]
+                if not detail and n.payload.get("tool_calls"):
+                    detail = json.dumps(n.payload["tool_calls"], ensure_ascii=False)[:300]
+                nodes_out.append(
+                    {
+                        "id": n.node_id,
+                        "parent": n.parent_id,
+                        "branch": branch,
+                        "label": label,
+                        "tokens": tok,
+                        "latency": f"{lat:.1f}s",
+                        "detail": detail,
+                        "kind": n.kind,
+                    }
+                )
+
+            working_lines = WorkingMemory(session.state).render().splitlines()
+            exts_out = [
+                {
+                    "id": m["id"],
+                    "name": m["name"],
+                    "desc": m["desc"],
+                    "tokens": m["tokens"],
+                    "active": m["id"] in session.active_exts,
+                    "locked": m["locked"],
+                }
+                for m in self._ext_catalog_meta
+            ]
+            ext_tokens = sum(e["tokens"] for e in exts_out if e["active"])
+            base_tokens = max(1, len(DEFAULT_SYSTEM) // 4)
+            used_tokens = max(session.last_prompt_tokens, base_tokens + ext_tokens)
+
+            tui = self._build_tui(session, all_nodes)
+
+            sess_info = {
+                "id": session.id,
+                "title": session.title,
+                "status": session.status,
+                "model": session.model,
+                "perm": session.perm,
+                "condition": session.condition,
+                "steps": session.state.step,
+                "running": session.running,
+            }
+            ablation_out = {
+                "condition": session.condition,
+                "components": [
+                    {
+                        "name": c["name"],
+                        "desc": c["desc"],
+                        "active": session.condition in c["in"],
+                    }
+                    for c in ABLATION_COMPONENTS
+                ],
+            }
+            pending_approval = (
+                dict(session.pending_approval) if session.pending_approval else None
+            )
+            pending_escalation = (
+                dict(session.pending_escalation) if session.pending_escalation else None
+            )
+            notes_copy = list(session.notes)
+
+        fts_rows = self._read_fts_memories(20)
+        episodic_rows = self._read_episodic_memories(10)
+
+        return {
+            "session": sess_info,
+            "feed": feed,
+            "htn": htn,
+            "nodes": nodes_out,
+            "head_id": head_id,
+            "memory": {
+                "working": working_lines,
+                "fts": fts_rows,
+                "episodic": episodic_rows,
+            },
+            "extensions": exts_out,
+            "budget": {"used": used_tokens, "limit": self.num_ctx},
+            "pending_approval": pending_approval,
+            "pending_escalation": pending_escalation,
+            "tui": tui,
+            "notes": notes_copy,
+            "ablation": ablation_out,
+        }

@@ -1,0 +1,4 @@
+id: r1
+icon: file-code
+name: Kod Yaz & Test Et
+prompt: app.py için fonksiyon yaz, py_compile ve pytest ile doğrula.

@@ -1,0 +1,4 @@
+id: r3
+icon: database
+name: Dosya Özetleme
+prompt: workspace içindeki tüm .txt dosyalarının ilk satırlarını summary.txt dosyasına yaz.

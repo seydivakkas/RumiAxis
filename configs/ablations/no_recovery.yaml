@@ -1,0 +1,5 @@
+inherit: configs/full.yaml
+recovery:
+  enabled: false
+auditor:
+  enabled: true

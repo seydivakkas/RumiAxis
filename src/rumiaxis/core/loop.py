@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from .extensions import ExtensionManager
+from .interfaces import Hook, LLMClient, RunContext, ToolCall, ToolResult, UIBridge
+from .registry import ToolRegistry
+from .session import SessionTree
+
+DEFAULT_SYSTEM = (
+    "Sen yerel çalışan modüler bir görev ajanısın. Gerektiğinde araçları kullan. "
+    "Görev bittiğinde araç çağırmadan kısa ve net bir nihai yanıt ver."
+)
+
+
+@dataclass
+class RunResult:
+    final: str
+    steps: int
+    prompt_tokens: int
+    completion_tokens: int
+    stopped_by: str
+    head_node_id: str | None
+
+
+class AgentLoop:
+    """Mini-SWE-agent sadeliğinde, Pi hook yaşam döngülü yalın çekirdek."""
+
+    def __init__(
+        self,
+        llm: LLMClient,
+        registry: ToolRegistry,
+        session: SessionTree,
+        ui: UIBridge,
+        hooks: list[Hook] | None = None,
+        ext_manager: ExtensionManager | None = None,
+        system_prompt: str = DEFAULT_SYSTEM,
+    ) -> None:
+        self.llm = llm
+        self.registry = registry
+        self.session = session
+        self.ui = ui
+        self.hooks = list(hooks or [])
+        self.ext_manager = ext_manager
+        self.system_prompt = system_prompt
+
+    def _all_hooks(self) -> list[Hook]:
+        extra = self.ext_manager.active_hooks() if self.ext_manager else []
+        return self.hooks + extra
+
+    def _build_messages(self, ctx: RunContext) -> list[dict[str, Any]]:
+        sys_parts = [self.system_prompt]
+        if self.ext_manager:
+            ext_block = self.ext_manager.system_prompt_block()
+            if ext_block:
+                sys_parts.append(ext_block)
+        msgs = [{"role": "system", "content": "\n\n".join(sys_parts)}]
+        msgs.extend(self.session.messages())
+        for hook in self._all_hooks():
+            msgs = hook.before_llm(ctx, msgs)
+        return msgs
+
+    def run(self, ctx: RunContext, max_steps: int = 15) -> RunResult:
+        if self.ext_manager:
+            self.ext_manager.install_loader_tool()
+
+        if self.session.head_id is None:
+            node = self.session.append("user", {"role": "user", "content": ctx.goal})
+            self.ui.on_event(node)
+
+        final_text = ""
+        while ctx.status == "running" and ctx.step < max_steps:
+            ctx.step += 1
+            messages = self._build_messages(ctx)
+            resp = self.llm.chat(messages, self.registry.schemas())
+            ctx.prompt_tokens += resp.prompt_tokens
+            ctx.completion_tokens += resp.completion_tokens
+
+            for hook in self._all_hooks():
+                hook.after_llm(ctx, resp)
+
+            if not resp.tool_calls:
+                node = self.session.append(
+                    "assistant",
+                    {"role": "assistant", "content": resp.content},
+                    meta={
+                        "prompt_tokens": resp.prompt_tokens,
+                        "completion_tokens": resp.completion_tokens,
+                        "latency_s": round(resp.latency_s, 3),
+                    },
+                )
+                self.ui.on_event(node)
+                ctx.status = "done"
+                final_text = resp.content
+                break
+
+            assistant_node = self.session.append(
+                "assistant",
+                {
+                    "role": "assistant",
+                    "content": resp.content,
+                    "tool_calls": [
+                        {"function": {"name": c.name, "arguments": c.arguments}}
+                        for c in resp.tool_calls
+                    ],
+                },
+                meta={
+                    "prompt_tokens": resp.prompt_tokens,
+                    "completion_tokens": resp.completion_tokens,
+                    "latency_s": round(resp.latency_s, 3),
+                },
+            )
+            self.ui.on_event(assistant_node)
+
+            for call in resp.tool_calls:
+                result = self._execute_tool(ctx, call)
+                tool_node = self.session.append(
+                    "tool",
+                    {
+                        "role": "tool",
+                        "tool_name": call.name,
+                        "content": result.to_message_content(),
+                    },
+                    meta={
+                        "tool_name": call.name,
+                        "arguments": call.arguments,
+                        **result.to_dict(),
+                    },
+                )
+                self.ui.on_event(tool_node)
+                if ctx.status != "running":
+                    break
+
+        if ctx.status == "running":
+            ctx.status = "max_steps"
+
+        return RunResult(
+            final=final_text,
+            steps=ctx.step,
+            prompt_tokens=ctx.prompt_tokens,
+            completion_tokens=ctx.completion_tokens,
+            stopped_by=ctx.status,
+            head_node_id=self.session.head_id,
+        )
+
+    def _execute_tool(self, ctx: RunContext, call: ToolCall) -> ToolResult:
+        current: ToolCall | ToolResult = call
+        for hook in self._all_hooks():
+            if isinstance(current, ToolResult):
+                break
+            current = hook.before_tool(ctx, current)
+
+        if isinstance(current, ToolResult):
+            result = current
+        else:
+            spec = self.registry.get(current.name)
+            if spec is not None and not self.ui.confirm_action(current, spec.risk):
+                result = ToolResult(
+                    ok=False,
+                    error_type="permission_denied",
+                    error=f"'{current.name}' çağrısı kullanıcı tarafından reddedildi",
+                )
+            else:
+                result = self.registry.call(current.name, current.arguments)
+
+        for hook in self._all_hooks():
+            result = hook.after_tool(ctx, call, result)
+        return result

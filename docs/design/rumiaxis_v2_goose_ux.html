@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="tr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RumiAxis v2 — Goose UX Yerel Ajan Arayüzü</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #090D16;
+      color: #E2E8F0;
+    }
+    .font-mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    .panel-glass {
+      background: linear-gradient(180deg, rgba(17, 24, 39, 0.96) 0%, rgba(11, 15, 25, 0.98) 100%);
+      border: 1px solid rgba(51, 65, 85, 0.6);
+    }
+    .term-panel {
+      background: #06090F;
+      border: 1px solid #1E293B;
+    }
+    .tab-active {
+      background: rgba(34, 211, 238, 0.14);
+      color: #67E8F9;
+      border-color: rgba(34, 211, 238, 0.45);
+    }
+    .nav-item-active {
+      background: rgba(34, 211, 238, 0.12);
+      color: #E2E8F0;
+      border-color: rgba(34, 211, 238, 0.35);
+    }
+    .node-active {
+      border-color: rgba(34, 211, 238, 0.7);
+      background: rgba(34, 211, 238, 0.1);
+    }
+  </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden">
+
+  <!-- Top Header -->
+  <header class="shrink-0 z-30 border-b border-slate-800/80 bg-[#0B101B]/95 backdrop-blur px-3 sm:px-4 py-2.5">
+    <div class="flex items-center justify-between gap-2">
+      <!-- Brand + Sidebar Toggle -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <button id="btn-toggle-sidebar" type="button" title="Sol Menüyü Aç/Kapat" class="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 transition">
+          <i data-lucide="panel-left" class="w-4 h-4"></i>
+        </button>
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-500 flex items-center justify-center shrink-0">
+          <i data-lucide="cpu" class="w-4 h-4 text-slate-950"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm font-bold tracking-tight text-white">RumiAxis</h1>
+            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">v2 · Goose UX</span>
+          </div>
+          <p class="hidden sm:block text-[11px] text-slate-400 truncate">Mini-SWE-agent · Pi · Goose</p>
+        </div>
+      </div>
+
+      <!-- Mode Switcher -->
+      <nav class="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800" aria-label="Arayüz Görünümleri">
+        <button id="tab-desktop" type="button" class="view-tab tab-active px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium border border-transparent transition flex items-center gap-1.5">
+          <i data-lucide="message-square" class="w-3.5 h-3.5"></i>
+          <span class="hidden md:inline">Goose Çalışma Alanı</span>
+          <span class="md:hidden">Sohbet</span>
+        </button>
+        <button id="tab-tui" type="button" class="view-tab px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition flex items-center gap-1.5">
+          <i data-lucide="terminal" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Terminal TUI</span>
+        </button>
+        <button id="tab-blueprint" type="button" class="view-tab px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition flex items-center gap-1.5">
+          <i data-lucide="layers" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Mimari &amp; Ablasyon</span>
+        </button>
+      </nav>
+
+      <!-- Right Controls: 8K Meter + Inspector Toggle -->
+      <div class="flex items-center gap-2">
+        <div class="hidden lg:flex items-center gap-2.5 bg-slate-900/90 px-3 py-1.5 rounded-xl border border-slate-800">
+          <div class="text-right">
+            <div class="text-[9px] uppercase tracking-wider text-slate-400">8K Bağlam</div>
+            <div id="token-readout" class="text-[11px] font-mono font-semibold text-cyan-300">2.420 / 8.192</div>
+          </div>
+          <div class="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="token-bar" class="h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-300" style="width: 30%"></div>
+          </div>
+        </div>
+        <button id="btn-toggle-inspector" type="button" title="Sağ Denetçiyi Aç/Kapat" class="p-2 rounded-lg text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 hover:bg-cyan-500/20 transition">
+          <i data-lucide="panel-right" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Container -->
+  <div id="toast" class="hidden fixed bottom-5 right-5 z-50 px-3.5 py-2 rounded-xl bg-slate-900 border border-cyan-500/40 text-xs text-cyan-200 shadow-2xl"></div>
+
+  <!-- VIEW 1: GOOSE-STYLE WORKSPACE -->
+  <section id="view-desktop" class="flex-1 flex min-h-0 overflow-hidden">
+
+    <!-- Left App Sidebar (Goose style) -->
+    <aside id="goose-sidebar" class="w-64 shrink-0 bg-[#0B101B] border-r border-slate-800/80 flex flex-col min-h-0">
+      <div class="p-3 space-y-2.5 border-b border-slate-800/70">
+        <button id="btn-new-session" type="button" class="w-full px-3 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-lg shadow-cyan-500/15">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          Yeni Görev Başlat
+        </button>
+        <div class="relative">
+          <i data-lucide="search" class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2"></i>
+          <input id="session-search" type="text" placeholder="Oturumlarda ara..." class="w-full bg-slate-900/90 border border-slate-800 focus:border-cyan-500/50 focus:outline-none rounded-lg pl-8 pr-2.5 py-1.5 text-[11px] text-slate-200 placeholder-slate-500" />
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-2.5 space-y-4">
+        <!-- Sessions -->
+        <div class="space-y-1">
+          <div class="px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Oturumlar</div>
+          <div id="sessions-list" class="space-y-1"></div>
+        </div>
+
+        <!-- Goose Recipes -->
+        <div class="space-y-1.5">
+          <div class="px-2 flex items-center justify-between">
+            <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Tarifler (Recipes)</span>
+            <span class="text-[10px] font-mono text-indigo-400">Tek tık</span>
+          </div>
+          <div id="recipes-list" class="space-y-1"></div>
+        </div>
+      </div>
+
+      <!-- Bottom Status / Settings -->
+      <div class="p-3 border-t border-slate-800/70 bg-slate-950/60 space-y-2">
+        <div class="flex items-center justify-between text-[11px]">
+          <span class="text-slate-400 flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            Ollama Yerel
+          </span>
+          <span class="font-mono text-slate-300">8 GB VRAM</span>
+        </div>
+        <div class="flex items-center justify-between text-[10px] text-slate-500 font-mono">
+          <span>Workspace: ./workspace</span>
+          <span id="sidebar-ext-count">2/4 eklenti</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Chat-First Canvas -->
+    <main class="flex-1 flex flex-col min-w-0 min-h-0 bg-[#090D16]">
+      <!-- Compact Sub-Header with HTN Progress Strip -->
+      <div class="shrink-0 px-4 py-2 border-b border-slate-800/60 bg-[#0B101B]/60 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="active-session-title" class="text-xs font-semibold text-slate-200 truncate">app.py CSV Özetleyici &amp; Test</span>
+          <span id="active-session-badge" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">çalışıyor</span>
+        </div>
+        <div class="flex items-center gap-3">
+          <button id="btn-open-htn-strip" type="button" class="flex items-center gap-2 text-[11px] text-slate-300 hover:text-cyan-300 transition">
+            <i data-lucide="git-fork" class="w-3.5 h-3.5 text-cyan-400"></i>
+            <span id="htn-strip-label" class="font-mono">HTN 2/4</span>
+            <span class="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden inline-block">
+              <span id="htn-strip-bar" class="block h-full bg-emerald-400 transition-all duration-300" style="width: 50%"></span>
+            </span>
+          </button>
+          <button id="btn-sim-fault" type="button" class="text-[11px] px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 transition flex items-center gap-1">
+            <i data-lucide="zap" class="w-3 h-3"></i>
+            Hata Enjekte Et
+          </button>
+          <button id="btn-reset-stream" type="button" class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+            Sıfırla
+          </button>
+        </div>
+      </div>
+
+      <!-- Spacious Conversation Stream -->
+      <div class="flex-1 overflow-y-auto px-4 py-5">
+        <div id="agent-feed" class="max-w-3xl mx-auto space-y-4"></div>
+
+        <!-- Inline Goose Approval Card -->
+        <div id="approval-banner" class="max-w-3xl mx-auto mt-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 shadow-lg">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2 text-xs font-semibold text-amber-300">
+                <i data-lucide="shield-alert" class="w-4 h-4"></i>
+                Onay Gerekiyor
+                <code class="text-[10px] font-mono bg-amber-500/20 px-1.5 py-0.5 rounded">exec_or_external</code>
+              </div>
+              <p class="text-xs text-slate-100 font-mono bg-slate-950/70 px-2.5 py-1.5 rounded-lg border border-slate-800">run_shell(command="pytest -q tests/test_app.py")</p>
+              <p class="text-[11px] text-slate-400">Workspace içi bağımsız subprocess · zaman aşımı 20 sn</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="btn-approve-always" type="button" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition">
+                Oturumda İzin Ver
+              </button>
+              <button id="btn-approve-tool" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold transition">
+                İzin Ver
+              </button>
+              <button id="btn-deny-tool" type="button" class="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 text-xs font-semibold transition">
+                Reddet
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Goose Floating Composer -->
+      <div class="shrink-0 px-4 pb-4 pt-2 bg-gradient-to-t from-[#090D16] via-[#090D16] to-transparent">
+        <div class="max-w-3xl mx-auto panel-glass rounded-2xl p-2.5 shadow-2xl">
+          <!-- Attached Context Chips -->
+          <div id="attached-chips" class="flex flex-wrap items-center gap-1.5 mb-2 empty:mb-0"></div>
+
+          <form id="desktop-composer" class="flex flex-col gap-2">
+            <textarea id="desktop-input" rows="2" placeholder="Görev yaz veya ajanı yönlendir... (Enter: gönder)" class="w-full resize-none bg-transparent text-xs sm:text-sm text-slate-100 placeholder-slate-500 focus:outline-none px-1.5 py-1"></textarea>
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/80">
+              <!-- Left Composer Controls: Attach, Model, Permission Mode -->
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button id="btn-attach-ctx" type="button" title="Dosya bağlamı ekle" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] text-slate-300 transition flex items-center gap-1">
+                  <i data-lucide="paperclip" class="w-3 h-3"></i>
+                  Bağlam
+                </button>
+                <select id="model-select" aria-label="Model seç" class="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] font-mono text-cyan-300 focus:outline-none focus:border-cyan-500/50">
+                  <option value="qwen3.5:4b">qwen3.5:4b</option>
+                  <option value="lfm2.5:8b">lfm2.5:8b</option>
+                  <option value="api-ref">bulut (ref)</option>
+                </select>
+                <select id="perm-select" aria-label="İzin modu" class="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-slate-300 focus:outline-none focus:border-cyan-500/50">
+                  <option value="smart">Smart Approve</option>
+                  <option value="auto">Otonom</option>
+                  <option value="chat">Salt Sohbet</option>
+                </select>
+              </div>
+              <!-- Send Button -->
+              <div class="flex items-center gap-1.5">
+                <button type="button" data-quick="/plan" class="composer-chip hidden sm:inline px-2 py-1 rounded-lg text-[11px] font-mono text-slate-400 hover:text-cyan-300 hover:bg-slate-800 transition">/plan</button>
+                <button type="button" data-quick="/audit" class="composer-chip hidden sm:inline px-2 py-1 rounded-lg text-[11px] font-mono text-slate-400 hover:text-emerald-300 hover:bg-slate-800 transition">/audit</button>
+                <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-semibold transition flex items-center gap-1.5">
+                  <i data-lucide="arrow-up" class="w-3.5 h-3.5"></i>
+                  Gönder
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+    </main>
+
+    <!-- Right Collapsible Inspector Drawer -->
+    <aside id="right-inspector" class="w-80 shrink-0 bg-[#0B101B] border-l border-slate-800/80 flex flex-col min-h-0">
+      <!-- Inspector Tabs -->
+      <div class="shrink-0 p-2 border-b border-slate-800/80 grid grid-cols-4 gap-1 bg-slate-950/40 text-[10px]">
+        <button type="button" data-insp="htn" class="insp-tab tab-active py-1.5 rounded-lg font-semibold border border-transparent">HTN</button>
+        <button type="button" data-insp="tree" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Ağaç</button>
+        <button type="button" data-insp="mem" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Bellek</button>
+        <button type="button" data-insp="ext" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Eklenti</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-3 space-y-3">
+        <!-- HTN Panel -->
+        <div id="insp-panel-htn" class="space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold text-slate-200">HTN Görev Ağacı</h2>
+            <span id="htn-progress-label" class="text-[11px] font-mono text-emerald-400">2/3 tamam</span>
+          </div>
+          <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="htn-progress-bar" class="h-full bg-emerald-400 transition-all duration-300" style="width: 66%"></div>
+          </div>
+          <div id="htn-tree-list" class="flex flex-col gap-1.5 text-xs"></div>
+          <p class="text-[11px] text-slate-500">Bir alt göreve tıklayarak durumunu değiştirebilirsiniz.</p>
+        </div>
+
+        <!-- SessionTree Panel -->
+        <div id="insp-panel-tree" class="hidden space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold text-slate-200">SessionTree Dalları</h2>
+            <span class="text-[10px] font-mono text-slate-400">Pi JSONL</span>
+          </div>
+          <div id="session-tree-list" class="flex flex-col gap-1.5 text-xs"></div>
+          <div id="node-inspector" class="rounded-xl bg-slate-950/90 border border-slate-800 p-2.5 text-[11px] font-mono text-slate-300"></div>
+        </div>
+
+        <!-- 3-Tier Memory Panel -->
+        <div id="insp-panel-mem" class="hidden space-y-3">
+          <h2 class="text-xs font-semibold text-slate-200">3 Katmanlı Bellek</h2>
+          <div class="grid grid-cols-3 gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800 text-[11px]">
+            <button type="button" data-mem="working" class="mem-tab tab-active py-1 rounded-md font-medium border border-transparent">Çalışma</button>
+            <button type="button" data-mem="fts" class="mem-tab py-1 rounded-md font-medium text-slate-400 border border-transparent">FTS5</button>
+            <button type="button" data-mem="episodic" class="mem-tab py-1 rounded-md font-medium text-slate-400 border border-transparent">Episodik</button>
+          </div>
+          <div id="memory-content" class="space-y-2 text-xs text-slate-300"></div>
+        </div>
+
+        <!-- Progressive Disclosure Extensions Panel -->
+        <div id="insp-panel-ext" class="hidden space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold text-slate-200">Eklentiler (Aşamalı)</h2>
+            <span class="text-[10px] font-mono text-slate-400">VRAM Korumalı</span>
+          </div>
+          <div id="extensions-list" class="flex flex-col gap-2"></div>
+          <p class="text-[11px] text-slate-500">Eklenti açıp kapatmak 8K bağlam bütçesini anlık günceller.</p>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <!-- VIEW 2: INTERACTIVE TERMINAL TUI (PI UX) -->
+  <section id="view-tui" class="hidden flex-1 overflow-y-auto p-4">
+    <div class="max-w-5xl mx-auto term-panel rounded-2xl overflow-hidden shadow-2xl">
+      <div class="bg-slate-900/95 border-b border-slate-800 px-4 py-2.5 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="w-3 h-3 rounded-full bg-rose-500/80"></span>
+          <span class="w-3 h-3 rounded-full bg-amber-400/80"></span>
+          <span class="w-3 h-3 rounded-full bg-emerald-400/80"></span>
+          <span class="ml-2 text-xs font-mono text-slate-400">rumiaxis-tui — RichTuiBridge</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-cmd="/plan" class="tui-quick text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300">/plan</button>
+          <button type="button" data-cmd="/ext" class="tui-quick text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300">/ext</button>
+          <button type="button" data-cmd="/tree" class="tui-quick text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300">/tree</button>
+          <button type="button" data-cmd="/audit" class="tui-quick text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300">/audit</button>
+        </div>
+      </div>
+      <div id="tui-output" class="p-5 font-mono text-xs space-y-3 min-h-[420px] max-h-[520px] overflow-y-auto"></div>
+      <form id="tui-form" class="border-t border-slate-800 bg-slate-950 px-4 py-3 flex items-center gap-2 font-mono text-xs">
+        <span class="text-cyan-400 font-semibold">RumiAxis&gt;</span>
+        <input id="tui-input" type="text" placeholder="Komut yaz (/plan, /ext, /tree, /audit veya görev)..." class="flex-1 bg-transparent text-slate-100 placeholder-slate-600 focus:outline-none" />
+      </form>
+    </div>
+  </section>
+
+  <!-- VIEW 3: ARCHITECTURE & ABLATION BLUEPRINT -->
+  <section id="view-blueprint" class="hidden flex-1 overflow-y-auto p-4">
+    <div class="max-w-6xl mx-auto space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="panel-glass rounded-2xl p-5 space-y-2">
+          <div class="flex items-center gap-2 text-cyan-300 font-semibold text-sm">
+            <i data-lucide="box" class="w-4 h-4"></i>
+            Mini-SWE-agent Sadeliği
+          </div>
+          <p class="text-xs text-slate-300 leading-relaxed">UI'dan bağımsız ~130 satırlık çekirdek AgentLoop, izole workdir ve bağımsız subprocess / Docker kabuk çalıştırma.</p>
+          <div class="text-[11px] font-mono text-slate-400 pt-1">core/loop.py · shell_sandbox.py</div>
+        </div>
+        <div class="panel-glass rounded-2xl p-5 space-y-2">
+          <div class="flex items-center gap-2 text-indigo-300 font-semibold text-sm">
+            <i data-lucide="git-branch" class="w-4 h-4"></i>
+            Pi Modülerliği &amp; TUI
+          </div>
+          <p class="text-xs text-slate-300 leading-relaxed">Hook boru hattı, id + parent_id ağaç yapılı SessionTree (geri sararken eski dalı silmeme) ve aşamalı eklenti yükleme.</p>
+          <div class="text-[11px] font-mono text-slate-400 pt-1">core/session.py · extensions.py</div>
+        </div>
+        <div class="panel-glass rounded-2xl p-5 space-y-2">
+          <div class="flex items-center gap-2 text-emerald-300 font-semibold text-sm">
+            <i data-lucide="sparkles" class="w-4 h-4"></i>
+            Goose Kullanıcı Deneyimi
+          </div>
+          <p class="text-xs text-slate-300 leading-relaxed">Oturum kenar çubuğu, tek tık tarifler (recipes), açılır-kapanır araç çağrısı kartları, izin modları ve çift yönlü stdio MCP.</p>
+          <div class="text-[11px] font-mono text-slate-400 pt-1">mcp_bridge.py · mcp_server.py</div>
+        </div>
+      </div>
+
+      <div class="panel-glass rounded-2xl p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-semibold text-white">Ablasyon Koşulu &amp; Bileşen Eşleşmesi</h2>
+            <p class="text-xs text-slate-400">Bir deney koşulu seçerek hangi Hook ve arayüz bileşenlerinin devrede olduğunu görün.</p>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" data-cond="baseline" class="cond-btn px-3 py-1.5 rounded-lg text-xs font-mono border border-slate-700 text-slate-300 hover:border-cyan-400 transition">baseline</button>
+            <button type="button" data-cond="stateful" class="cond-btn px-3 py-1.5 rounded-lg text-xs font-mono border border-slate-700 text-slate-300 hover:border-cyan-400 transition">stateful</button>
+            <button type="button" data-cond="no_audit" class="cond-btn px-3 py-1.5 rounded-lg text-xs font-mono border border-slate-700 text-slate-300 hover:border-cyan-400 transition">no_audit</button>
+            <button type="button" data-cond="full" class="cond-btn tab-active px-3 py-1.5 rounded-lg text-xs font-mono border transition">full (Faz 17+28+41)</button>
+          </div>
+        </div>
+        <div id="ablation-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const state = {
+      activeView: 'desktop',
+      activeInspTab: 'htn',
+      activeMemTab: 'working',
+      activeSessionId: 's1',
+      selectedNodeId: 'n4',
+      selectedCondition: 'full',
+      attachedFiles: ['data/sales.csv'],
+      expandedTools: { t2: false, t3: true },
+      sessions: [
+        { id: 's1', title: 'app.py CSV Özetleyici & Test', status: 'çalışıyor', model: 'qwen3.5:4b', steps: 4 },
+        { id: 's2', title: 'Hafta 7-8 Pilot Ablasyon Analizi', status: 'tamam', model: 'qwen3.5:4b', steps: 9 },
+        { id: 's3', title: 'MCP Git Sunucu Kurulumu', status: 'tamam', model: 'lfm2.5:8b', steps: 6 },
+      ],
+      recipes: [
+        { id: 'r1', icon: 'file-code', name: 'Kod Yaz & Test Et', prompt: 'app.py için fonksiyon yaz, py_compile ve pytest ile doğrula.' },
+        { id: 'r2', icon: 'bug', name: 'Hata Analiz Raporu', prompt: 'experiments/results/pilot.csv için hata taksonomisi özeti çıkar.' },
+        { id: 'r3', icon: 'database', name: 'Dosya Özetleme', prompt: 'workspace içindeki tüm .txt dosyalarının ilk satırlarını summary.txt dosyasına yaz.' },
+      ],
+      htn: [
+        { id: 1, parent: null, title: 'app.py modülünü geliştir ve doğrula', status: 'open', deps: [] },
+        { id: 2, parent: 1, title: 'Veri işleme fonksiyonunu yaz', status: 'done', deps: [] },
+        { id: 3, parent: 1, title: 'Sözdizimi denetimi (py_compile)', status: 'done', deps: [2] },
+        { id: 4, parent: 1, title: 'Birim testlerini çalıştır (pytest)', status: 'open', deps: [3] },
+      ],
+      extensions: [
+        { id: 'fs_core', name: 'fs_core', desc: 'read / write / list / calc', tokens: 620, active: true, locked: true },
+        { id: 'memory_fts', name: 'memory_fts', desc: 'HTN plan + SQLite FTS5', tokens: 540, active: true, locked: false },
+        { id: 'shell_sandbox', name: 'shell_sandbox', desc: 'İzole sh / Docker komutu', tokens: 380, active: false, locked: false },
+        { id: 'mcp_git', name: 'mcp_bridge: git', desc: 'Harici stdio MCP sunucusu', tokens: 890, active: false, locked: false },
+      ],
+      nodes: [
+        { id: 'n1', parent: null, branch: 'main', label: 'n1 · Hedef başlatıldı', tokens: 180, latency: '0.0s', detail: 'goal: "app.py yaz, sözdizimini ve testleri doğrula"' },
+        { id: 'n2', parent: 'n1', branch: 'failed', label: 'n2 · write_file (SyntaxError)', tokens: 410, latency: '1.8s', detail: 'CodeVerifierHook: Sözdizimi hatası -> REPLAN tetiklendi' },
+        { id: 'n3', parent: 'n1', branch: 'main', label: 'n3 · branch_summary (checkout)', tokens: 120, latency: '0.1s', detail: '[Önceki dal özeti] app.py satır 1 eksik parantez' },
+        { id: 'n4', parent: 'n3', branch: 'main', label: 'n4 · write_file + py_compile OK', tokens: 390, latency: '1.6s', detail: 'CodeVerifierHook: passed=true · 148 karakter yazıldı' },
+        { id: 'n5', parent: 'n4', branch: 'main', label: 'n5 · AuditorHook (pass)', tokens: 240, latency: '1.1s', detail: '{"pass": true, "reason": "fonksiyon imzası doğrulandı"}' },
+      ],
+      feed: [
+        { type: 'user', text: 'app.py dosyasına CSV özetleyici fonksiyon yaz, sözdizimini ve birim testlerini doğrula.' },
+        { type: 'assistant', text: 'HTN planını oluşturdum. Benzer geçmiş deneyimlerden yola çıkarak önce dosyayı yazıp otomatik `py_compile` denetiminden geçireceğim.' },
+        { type: 'tool', id: 't2', name: 'write_file', status: 'error', duration: '1.8s', summary: 'app.py (SyntaxError -> dal açıldı)', args: '{"path": "app.py", "content": "def summarize(:"}', output: 'CodeVerifierHook: Sözdizimi hatası -> SessionTree.checkout(n1) ile temiz dala geçildi.' },
+        { type: 'tool', id: 't3', name: 'write_file + AuditorHook', status: 'ok', duration: '1.6s', summary: 'app.py yazıldı · py_compile OK · pass=true', args: '{"path": "app.py", "content": "def summarize(rows): ..."}', output: '148 karakter yazıldı. Salt okunur denetçi dosyayı doğruladı.' },
+        { type: 'assistant', text: 'Kod doğrulandı. Şimdi `pytest` çalıştırmak için onayınızı bekliyorum.' },
+      ],
+      tuiLogs: [
+        { title: 'RumiAxis TUI · qwen3.5:4b (num_ctx=8192)', color: 'cyan', body: 'Oturum: rumi_41a8 | Aktif: fs_core, memory_fts | Pasif: shell_sandbox, mcp_git' },
+        { title: 'Araç: write_file [CodeVerifierHook]', color: 'rose', body: 'HATA[code_verification_failed] -> branch_recovery ile n1 düğümüne sarıldı.' },
+        { title: 'Araç: write_file [Doğrulandı]', color: 'emerald', body: '148 karakter yazıldı · py_compile: OK · AuditorHook: pass=true' },
+      ],
+    };
+
+    const BASE_TOKENS = 1260;
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(window._rumiToast);
+      window._rumiToast = setTimeout(() => el.classList.add('hidden'), 2400);
+    }
+
+    function updateTokenBudget() {
+      const activeExts = state.extensions.filter(e => e.active);
+      const total = BASE_TOKENS + activeExts.reduce((s, e) => s + e.tokens, 0);
+      const pct = Math.min(100, Math.round((total / 8192) * 100));
+      document.getElementById('token-readout').textContent = `${total.toLocaleString('tr-TR')} / 8.192`;
+      const bar = document.getElementById('token-bar');
+      bar.style.width = `${pct}%`;
+      bar.className = pct > 70
+        ? 'h-full bg-gradient-to-r from-amber-400 to-rose-400 transition-all duration-300'
+        : 'h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-300';
+      document.getElementById('sidebar-ext-count').textContent = `${activeExts.length}/${state.extensions.length} eklenti`;
+    }
+
+    function renderSidebar() {
+      const q = (document.getElementById('session-search').value || '').toLowerCase();
+      const sList = document.getElementById('sessions-list');
+      sList.innerHTML = state.sessions
+        .filter(s => s.title.toLowerCase().includes(q))
+        .map(s => `
+          <button type="button" data-sess-id="${s.id}" class="sess-item w-full text-left px-2.5 py-2 rounded-xl border transition ${
+            s.id === state.activeSessionId ? 'nav-item-active' : 'border-transparent hover:bg-slate-900/80 text-slate-400'
+          }">
+            <div class="text-xs font-medium truncate">${s.title}</div>
+            <div class="flex items-center justify-between text-[10px] font-mono text-slate-500 mt-0.5">
+              <span>${s.model}</span>
+              <span class="${s.status === 'çalışıyor' ? 'text-cyan-400' : 'text-emerald-400'}">${s.status}</span>
+            </div>
+          </button>
+        `).join('');
+
+      document.getElementById('recipes-list').innerHTML = state.recipes.map(r => `
+        <button type="button" data-recipe-id="${r.id}" class="recipe-item w-full text-left px-2.5 py-2 rounded-xl border border-slate-800/70 bg-slate-900/40 hover:border-indigo-500/40 hover:bg-indigo-500/10 transition flex items-center gap-2">
+          <i data-lucide="${r.icon}" class="w-3.5 h-3.5 text-indigo-300 shrink-0"></i>
+          <span class="text-xs text-slate-200 truncate">${r.name}</span>
+        </button>
+      `).join('');
+      lucide.createIcons();
+    }
+
+    function renderAttachedChips() {
+      const el = document.getElementById('attached-chips');
+      el.innerHTML = state.attachedFiles.map((f, i) => `
+        <span class="inline-flex items-center gap-1.5 text-[11px] font-mono px-2 py-0.5 rounded-lg bg-slate-800 text-cyan-200 border border-slate-700">
+          <i data-lucide="file-text" class="w-3 h-3"></i>
+          ${f}
+          <button type="button" data-rm-file="${i}" class="rm-file hover:text-rose-300">&times;</button>
+        </span>
+      `).join('');
+      lucide.createIcons();
+    }
+
+    function renderFeed() {
+      const el = document.getElementById('agent-feed');
+      el.innerHTML = state.feed.map(item => {
+        if (item.type === 'user') {
+          return `
+            <div class="flex justify-end">
+              <div class="max-w-[85%] rounded-2xl rounded-tr-sm bg-cyan-500/15 border border-cyan-500/35 px-4 py-2.5 text-xs sm:text-sm text-slate-100 leading-relaxed">${item.text}</div>
+            </div>
+          `;
+        }
+        if (item.type === 'assistant') {
+          return `
+            <div class="flex items-start gap-2.5">
+              <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-cyan-400/20 to-indigo-500/20 border border-cyan-500/30 flex items-center justify-center shrink-0 mt-0.5">
+                <i data-lucide="cpu" class="w-3.5 h-3.5 text-cyan-300"></i>
+              </div>
+              <div class="flex-1 text-xs sm:text-sm text-slate-200 leading-relaxed pt-1">${item.text}</div>
+            </div>
+          `;
+        }
+        const isOpen = !!state.expandedTools[item.id];
+        const isOk = item.status === 'ok';
+        const isWarn = item.status === 'warn';
+        const tone = isOk
+          ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-300'
+          : isWarn
+            ? 'border-amber-500/30 bg-amber-500/5 text-amber-300'
+            : 'border-rose-500/30 bg-rose-500/5 text-rose-300';
+        const badgeIcon = isOk ? 'check-circle-2' : isWarn ? 'alert-triangle' : 'x-circle';
+        return `
+          <div class="ml-9 rounded-xl border ${tone} overflow-hidden">
+            <button type="button" data-tool-id="${item.id}" class="tool-acc w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-white/5 transition">
+              <div class="flex items-center gap-2 min-w-0">
+                <i data-lucide="${badgeIcon}" class="w-3.5 h-3.5 shrink-0"></i>
+                <span class="text-xs font-mono font-semibold">${item.name}</span>
+                <span class="text-[11px] text-slate-400 truncate">${item.summary}</span>
+              </div>
+              <div class="flex items-center gap-2 shrink-0 text-[10px] font-mono text-slate-400">
+                <span>${item.duration}</span>
+                <i data-lucide="${isOpen ? 'chevron-up' : 'chevron-down'}" class="w-3.5 h-3.5"></i>
+              </div>
+            </button>
+            ${isOpen ? `
+              <div class="px-3 py-2.5 border-t border-slate-800/80 bg-slate-950/80 font-mono text-[11px] space-y-1.5">
+                <div class="text-slate-400">args: <span class="text-slate-200">${item.args}</span></div>
+                <div class="text-slate-400">out: <span class="text-slate-200">${item.output}</span></div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    function renderHTN() {
+      const el = document.getElementById('htn-tree-list');
+      const leaves = state.htn.filter(t => t.parent !== null);
+      const doneCount = leaves.filter(t => t.status === 'done').length;
+      state.htn[0].status = doneCount === leaves.length ? 'done' : 'open';
+      const pct = Math.round((doneCount / leaves.length) * 100);
+      document.getElementById('htn-progress-label').textContent = `${doneCount}/${leaves.length} tamam`;
+      document.getElementById('htn-progress-bar').style.width = `${pct}%`;
+      document.getElementById('htn-strip-label').textContent = `HTN ${doneCount}/${leaves.length}`;
+      document.getElementById('htn-strip-bar').style.width = `${pct}%`;
+
+      el.innerHTML = state.htn.map(t => {
+        const isDone = t.status === 'done';
+        const indent = t.parent ? 'ml-3' : '';
+        return `
+          <button type="button" data-htn-id="${t.id}" class="htn-item ${indent} text-left px-2.5 py-2 rounded-xl border border-slate-800/80 hover:border-cyan-500/40 bg-slate-900/60 transition flex items-start gap-2">
+            <i data-lucide="${isDone ? 'check-circle-2' : 'circle'}" class="w-3.5 h-3.5 mt-0.5 shrink-0 ${isDone ? 'text-emerald-400' : 'text-slate-500'}"></i>
+            <span class="${isDone ? 'line-through text-slate-400' : 'text-slate-200'} leading-snug">#${t.id} ${t.title}</span>
+          </button>
+        `;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    function renderExtensions() {
+      document.getElementById('extensions-list').innerHTML = state.extensions.map(ext => `
+        <div class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-900/70 border border-slate-800/80">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="text-xs font-mono font-medium text-slate-200 truncate">${ext.name}</span>
+              <span class="text-[10px] font-mono text-slate-500">+${ext.tokens}t</span>
+            </div>
+            <div class="text-[11px] text-slate-400 truncate">${ext.desc}</div>
+          </div>
+          <button type="button" data-ext-id="${ext.id}" ${ext.locked ? 'disabled' : ''} class="ext-toggle shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+            ext.active
+              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+              : 'bg-slate-800 text-slate-400 border border-slate-700 hover:text-slate-200'
+          } ${ext.locked ? 'opacity-60 cursor-not-allowed' : ''}">
+            ${ext.active ? 'Aktif' : 'Yükle'}
+          </button>
+        </div>
+      `).join('');
+      updateTokenBudget();
+    }
+
+    function renderSessionTree() {
+      document.getElementById('session-tree-list').innerHTML = state.nodes.map(n => {
+        const isSel = n.id === state.selectedNodeId;
+        const isFailed = n.branch === 'failed';
+        const indent = n.parent ? (isFailed ? 'ml-3' : 'ml-2') : '';
+        return `
+          <button type="button" data-node-id="${n.id}" class="node-btn ${indent} text-left px-2.5 py-1.5 rounded-lg border transition flex items-center justify-between ${
+            isSel ? 'node-active' : 'border-slate-800/80 bg-slate-900/50 hover:border-slate-700'
+          }">
+            <span class="font-mono text-[11px] truncate ${isFailed ? 'text-rose-400 line-through' : 'text-slate-200'}">${n.label}</span>
+            <span class="text-[10px] font-mono text-slate-500 ml-2">${n.tokens}t</span>
+          </button>
+        `;
+      }).join('');
+      const active = state.nodes.find(n => n.id === state.selectedNodeId) || state.nodes[0];
+      document.getElementById('node-inspector').innerHTML = `
+        <div class="text-cyan-300 mb-1">${active.id} · parent=${active.parent || 'root'} · ${active.latency}</div>
+        <div class="text-slate-300 leading-relaxed">${active.detail}</div>
+      `;
+    }
+
+    function renderMemory() {
+      const el = document.getElementById('memory-content');
+      if (state.activeMemTab === 'working') {
+        el.innerHTML = `
+          <div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800">OLGU #1: app.py py_compile doğrulamasından geçti.</div>
+          <div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800">SON ARAÇ: write_file -> 148 karakter yazıldı.</div>
+        `;
+      } else if (state.activeMemTab === 'fts') {
+        el.innerHTML = `
+          <div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800 font-mono text-[11px]">[fact] Çıktılar UTF-8 CSV olmalı.</div>
+          <div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800 font-mono text-[11px]">[fact] Test komutu: pytest -q.</div>
+        `;
+      } else {
+        el.innerHTML = `
+          <div class="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[11px]">[done · 4 adım] CSV özetleme -> list_files ile doğrula.</div>
+          <div class="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-[11px]">[failed · 6 adım] Eksik import -> dal aç.</div>
+        `;
+      }
+    }
+
+    function renderTUI() {
+      const borderMap = {
+        cyan: 'border-cyan-500/40 text-cyan-300',
+        blue: 'border-blue-500/40 text-blue-300',
+        rose: 'border-rose-500/40 text-rose-300',
+        emerald: 'border-emerald-500/40 text-emerald-300',
+      };
+      const el = document.getElementById('tui-output');
+      el.innerHTML = state.tuiLogs.map(log => `
+        <div class="rounded-lg border p-3 bg-slate-950/80 ${borderMap[log.color] || borderMap.cyan}">
+          <div class="text-[11px] font-semibold mb-1">╭─ ${log.title}</div>
+          <div class="text-slate-200 whitespace-pre-wrap leading-relaxed pl-2">${log.body}</div>
+        </div>
+      `).join('');
+      el.scrollTop = el.scrollHeight;
+    }
+
+    function renderAblationMatrix() {
+      const specs = [
+        { name: 'AgentLoop + fs_core', desc: 'Yalın çekirdek ve izole dosya araçları', in: ['baseline', 'stateful', 'no_audit', 'full'] },
+        { name: 'WorkingMemory + SQLite', desc: 'Tur sınırından budama ve kontrol noktası', in: ['stateful', 'no_audit', 'full'] },
+        { name: 'LoopGuard + RecoveryHook', desc: 'RETRY_SAME, ipucu ve SessionTree dallanma', in: ['no_audit', 'full'] },
+        { name: 'AuditorHook + CodeVerifier', desc: 'Salt okunur doğrulama + py_compile/pytest', in: ['full'] },
+        { name: 'HTNPlanner + Manager–Executor', desc: 'Taze bağlamlı alt görev yürütme', in: ['full'] },
+        { name: 'EpisodicMemory (FTS5)', desc: 'Geçmiş görev deneyimlerini geri çağırma', in: ['full'] },
+        { name: 'Progressive Disclosure', desc: 'shell_sandbox ve mcp_bridge talep üzerine', in: ['stateful', 'no_audit', 'full'] },
+        { name: 'TracerHook + Failure Taxonomy', desc: 'trace_{run_id}.jsonl ve Wilson %95 GA', in: ['baseline', 'stateful', 'no_audit', 'full'] },
+      ];
+      document.getElementById('ablation-grid').innerHTML = specs.map(s => {
+        const on = s.in.includes(state.selectedCondition);
+        return `
+          <div class="rounded-xl p-3.5 border transition ${on ? 'border-cyan-500/40 bg-cyan-500/10' : 'border-slate-800 bg-slate-900/40 opacity-50'}">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="text-xs font-semibold ${on ? 'text-white' : 'text-slate-400'}">${s.name}</span>
+              <span class="text-[10px] font-mono px-1.5 py-0.5 rounded ${on ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-500'}">${on ? 'AÇIK' : 'KAPALI'}</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">${s.desc}</p>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function switchView(view) {
+      state.activeView = view;
+      ['desktop', 'tui', 'blueprint'].forEach(v => {
+        document.getElementById(`view-${v}`).classList.toggle('hidden', v !== view);
+        const btn = document.getElementById(`tab-${v}`);
+        btn.classList.toggle('tab-active', v === view);
+        btn.classList.toggle('text-slate-400', v !== view);
+      });
+    }
+
+    function switchInspTab(tab) {
+      state.activeInspTab = tab;
+      ['htn', 'tree', 'mem', 'ext'].forEach(t => {
+        document.getElementById(`insp-panel-${t}`).classList.toggle('hidden', t !== tab);
+      });
+      document.querySelectorAll('.insp-tab').forEach(b => {
+        b.classList.toggle('tab-active', b.dataset.insp === tab);
+        b.classList.toggle('text-slate-400', b.dataset.insp !== tab);
+      });
+    }
+
+    // Event Bindings
+    document.getElementById('tab-desktop').addEventListener('click', () => switchView('desktop'));
+    document.getElementById('tab-tui').addEventListener('click', () => switchView('tui'));
+    document.getElementById('tab-blueprint').addEventListener('click', () => switchView('blueprint'));
+    document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
+      document.getElementById('goose-sidebar').classList.toggle('hidden');
+    });
+    document.getElementById('btn-toggle-inspector').addEventListener('click', () => {
+      document.getElementById('right-inspector').classList.toggle('hidden');
+    });
+    document.getElementById('btn-open-htn-strip').addEventListener('click', () => {
+      document.getElementById('right-inspector').classList.remove('hidden');
+      switchInspTab('htn');
+    });
+
+    document.querySelectorAll('.insp-tab').forEach(b => b.addEventListener('click', () => switchInspTab(b.dataset.insp)));
+    document.querySelectorAll('.mem-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.activeMemTab = btn.dataset.mem;
+        document.querySelectorAll('.mem-tab').forEach(b => {
+          b.classList.toggle('tab-active', b.dataset.mem === state.activeMemTab);
+          b.classList.toggle('text-slate-400', b.dataset.mem !== state.activeMemTab);
+        });
+        renderMemory();
+      });
+    });
+
+    document.getElementById('session-search').addEventListener('input', renderSidebar);
+    document.getElementById('sessions-list').addEventListener('click', e => {
+      const btn = e.target.closest('.sess-item');
+      if (!btn) return;
+      state.activeSessionId = btn.dataset.sessId;
+      const s = state.sessions.find(x => x.id === state.activeSessionId);
+      if (s) {
+        document.getElementById('active-session-title').textContent = s.title;
+        document.getElementById('active-session-badge').textContent = s.status;
+        document.getElementById('model-select').value = s.model === 'lfm2.5:8b' ? 'lfm2.5:8b' : 'qwen3.5:4b';
+      }
+      renderSidebar();
+    });
+
+    document.getElementById('recipes-list').addEventListener('click', e => {
+      const btn = e.target.closest('.recipe-item');
+      if (!btn) return;
+      const r = state.recipes.find(x => x.id === btn.dataset.recipeId);
+      if (r) {
+        document.getElementById('desktop-input').value = r.prompt;
+        document.getElementById('desktop-input').focus();
+        showToast(`Tarif yüklendi: ${r.name}`);
+      }
+    });
+
+    document.getElementById('btn-new-session').addEventListener('click', () => {
+      const nid = `s${Date.now()}`;
+      state.sessions.unshift({ id: nid, title: 'Yeni yerel görev', status: 'yeni', model: document.getElementById('model-select').value, steps: 0 });
+      state.activeSessionId = nid;
+      state.feed = [{ type: 'assistant', text: 'Yeni oturum hazır. Bir tarif seçebilir veya doğrudan görev yazabilirsiniz.' }];
+      document.getElementById('active-session-title').textContent = 'Yeni yerel görev';
+      document.getElementById('active-session-badge').textContent = 'hazır';
+      renderSidebar();
+      renderFeed();
+      showToast('Yeni oturum oluşturuldu');
+    });
+
+    document.getElementById('agent-feed').addEventListener('click', e => {
+      const btn = e.target.closest('.tool-acc');
+      if (!btn) return;
+      const id = btn.dataset.toolId;
+      state.expandedTools[id] = !state.expandedTools[id];
+      renderFeed();
+    });
+
+    document.getElementById('htn-tree-list').addEventListener('click', e => {
+      const btn = e.target.closest('.htn-item');
+      if (!btn) return;
+      const item = state.htn.find(t => t.id === Number(btn.dataset.htnId));
+      if (item && item.parent !== null) {
+        item.status = item.status === 'done' ? 'open' : 'done';
+        renderHTN();
+      }
+    });
+
+    document.getElementById('extensions-list').addEventListener('click', e => {
+      const btn = e.target.closest('.ext-toggle');
+      if (!btn || btn.disabled) return;
+      const ext = state.extensions.find(x => x.id === btn.dataset.extId);
+      if (ext) {
+        ext.active = !ext.active;
+        renderExtensions();
+        showToast(`${ext.name}: ${ext.active ? 'etkinleştirildi' : 'kapatıldı'}`);
+      }
+    });
+
+    document.getElementById('session-tree-list').addEventListener('click', e => {
+      const btn = e.target.closest('.node-btn');
+      if (!btn) return;
+      state.selectedNodeId = btn.dataset.nodeId;
+      renderSessionTree();
+    });
+
+    document.getElementById('btn-attach-ctx').addEventListener('click', () => {
+      const sample = 'tests/test_app.py';
+      if (!state.attachedFiles.includes(sample)) {
+        state.attachedFiles.push(sample);
+        renderAttachedChips();
+      }
+    });
+
+    document.getElementById('attached-chips').addEventListener('click', e => {
+      const btn = e.target.closest('.rm-file');
+      if (!btn) return;
+      state.attachedFiles.splice(Number(btn.dataset.rmFile), 1);
+      renderAttachedChips();
+    });
+
+    document.querySelectorAll('.composer-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const inp = document.getElementById('desktop-input');
+        inp.value = `${btn.dataset.quick} ${inp.value}`.trim();
+        inp.focus();
+      });
+    });
+
+    function resolveApproval(mode) {
+      document.getElementById('approval-banner').classList.add('hidden');
+      if (mode === 'deny') {
+        state.feed.push({
+          type: 'tool',
+          id: `t_${Date.now()}`,
+          name: 'run_shell',
+          status: 'warn',
+          duration: '0.0s',
+          summary: 'permission_denied (kullanıcı reddetti)',
+          args: '{"command": "pytest -q tests/test_app.py"}',
+          output: 'Ajan salt okunur doğrulamaya geçiyor.',
+        });
+      } else {
+        state.feed.push({
+          type: 'tool',
+          id: `t_${Date.now()}`,
+          name: 'run_shell',
+          status: 'ok',
+          duration: '0.2s',
+          summary: mode === 'always' ? '3 passed (oturum izni)' : '3 passed',
+          args: '{"command": "pytest -q tests/test_app.py"}',
+          output: '[exit=0] 3 passed in 0.14s',
+        });
+        const t4 = state.htn.find(t => t.id === 4);
+        if (t4) t4.status = 'done';
+        renderHTN();
+        if (mode === 'always') showToast('Bu oturumda run_shell onaylı');
+      }
+      renderFeed();
+    }
+
+    document.getElementById('btn-approve-tool').addEventListener('click', () => resolveApproval('once'));
+    document.getElementById('btn-approve-always').addEventListener('click', () => resolveApproval('always'));
+    document.getElementById('btn-deny-tool').addEventListener('click', () => resolveApproval('deny'));
+
+    document.getElementById('btn-reset-stream').addEventListener('click', () => {
+      document.getElementById('approval-banner').classList.remove('hidden');
+      state.htn[3].status = 'open';
+      state.feed = state.feed.slice(0, 5);
+      renderHTN();
+      renderFeed();
+      showToast('Akış sıfırlandı');
+    });
+
+    document.getElementById('btn-sim-fault').addEventListener('click', () => {
+      state.feed.push({
+        type: 'tool',
+        id: `fi_${Date.now()}`,
+        name: 'FaultInjectorHook',
+        status: 'warn',
+        duration: '0.5s',
+        summary: 'transient TimeoutError -> RETRY_SAME kurtardı',
+        args: '{"profile": "transient", "tool": "read_file"}',
+        output: 'Otomatik yeniden deneme başarılı oldu.',
+      });
+      renderFeed();
+    });
+
+    document.getElementById('desktop-composer').addEventListener('submit', e => {
+      e.preventDefault();
+      const inp = document.getElementById('desktop-input');
+      const val = inp.value.trim();
+      if (!val) return;
+      state.feed.push({ type: 'user', text: val });
+      state.feed.push({ type: 'assistant', text: `"${val}" görevi **${document.getElementById('model-select').value}** (${document.getElementById('perm-select').value}) ile işleme alındı.` });
+      inp.value = '';
+      renderFeed();
+    });
+
+    function runTuiCommand(cmd) {
+      const c = cmd.trim();
+      if (!c) return;
+      if (c === '/plan') {
+        state.tuiLogs.push({ title: 'HTN Görev Ağacı (/plan)', color: 'cyan', body: state.htn.map(t => `${t.parent ? '  ' : ''}[${t.status}] #${t.id} ${t.title}`).join('\n') });
+      } else if (c === '/ext') {
+        state.tuiLogs.push({ title: 'Eklenti Kataloğu (/ext)', color: 'cyan', body: state.extensions.map(e => `- ${e.name} [${e.active ? 'AKTİF' : 'pasif'}] (+${e.tokens}t)`).join('\n') });
+      } else if (c === '/tree') {
+        state.tuiLogs.push({ title: 'SessionTree (/tree)', color: 'emerald', body: state.nodes.map(n => `${n.parent || 'root'} -> ${n.id} (${n.branch})`).join('\n') });
+      } else if (c === '/audit') {
+        state.tuiLogs.push({ title: 'AuditorHook (/audit)', color: 'emerald', body: 'Son denetim: pass=true · py_compile=OK' });
+      } else {
+        state.tuiLogs.push({ title: 'Kullanıcı', color: 'blue', body: c });
+      }
+      renderTUI();
+    }
+
+    document.querySelectorAll('.tui-quick').forEach(b => b.addEventListener('click', () => runTuiCommand(b.dataset.cmd)));
+    document.getElementById('tui-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const inp = document.getElementById('tui-input');
+      runTuiCommand(inp.value);
+      inp.value = '';
+    });
+
+    document.querySelectorAll('.cond-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.selectedCondition = btn.dataset.cond;
+        document.querySelectorAll('.cond-btn').forEach(b => b.classList.toggle('tab-active', b.dataset.cond === state.selectedCondition));
+        renderAblationMatrix();
+      });
+    });
+
+    // Init
+    renderSidebar();
+    renderAttachedChips();
+    renderFeed();
+    renderHTN();
+    renderExtensions();
+    renderSessionTree();
+    renderMemory();
+    renderTUI();
+    renderAblationMatrix();
+    lucide.createIcons();
+  </script>
+</body>
+</html>

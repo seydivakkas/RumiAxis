@@ -1,0 +1,4 @@
+id: r2
+icon: bug
+name: Hata Analiz Raporu
+prompt: experiments/results/pilot.csv için hata taksonomisi özeti çıkar.

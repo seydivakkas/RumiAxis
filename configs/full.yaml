@@ -1,0 +1,59 @@
+model:
+  provider: ollama
+  name: qwen3.5:4b
+  host: http://localhost:11434
+  num_ctx: 8192
+  temperature: 0.2
+  timeout: 300
+  think: false
+
+loop:
+  max_steps: 25
+
+storage:
+  db_path: experiments/results/rumiaxis.db
+  sessions_dir: experiments/results/sessions
+  traces_dir: experiments/results/traces
+
+memory:
+  keep_last_turns: 4
+
+recovery:
+  enabled: true
+  max_repeat: 3
+  max_transient_retries: 3
+  max_schema_retries: 2
+  max_logic_retries: 2
+  max_replans: 2
+  backoff_base_s: 1.0
+
+auditor:
+  enabled: true
+  max_steps: 4
+  fail_closed: true
+  structured_json: true
+  readonly_tools:
+    - read_file
+    - list_files
+    - calculator
+
+ui:
+  mode: headless
+  auto_approve:
+    - read_only
+    - workspace_write
+
+web:
+  host: 127.0.0.1
+  port: 8765
+  workspace_dir: workspace
+  state_dir: experiments/results/web
+  approval_timeout_s: 600
+  vram_label: 8 GB VRAM
+  run_pytest_on_write: false
+
+mcp_servers:
+  - name: mcp_git
+    summary: Harici stdio MCP sunucusu (git)
+    command: ["uvx", "mcp-server-git"]
+    tokens_estimate: 890

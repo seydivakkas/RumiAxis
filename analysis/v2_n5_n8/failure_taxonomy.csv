@@ -1,0 +1,6 @@
+condition,escalated,false_completion
+baseline,0,5
+full,1,0
+no_audit,0,1
+no_recovery,0,2
+stateful,0,1
