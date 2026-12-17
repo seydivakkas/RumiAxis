@@ -25,3 +25,23 @@ Bu belge, `feat/telemetry-repro-panel` geliştirme serisinde her commit ile Rumi
 ### Doğrulama
 - `tests/test_commit1_repro_and_safety.py` eklendi (5 yeni test).
 - `pytest -q`: **49/49 geçti**.
+
+---
+
+## Commit 2 — `feat: add live run metrics and structured telemetry`
+
+### Eklenen Özellikler
+1. **Ollama Üretim Hızı ve Zamanlama Ölçümleri (`src/rumiaxis/llm/ollama_client.py`, `src/rumiaxis/core/interfaces.py`):**
+   - `LLMResponse` sözleşmesi bozulmadan `load_duration_ns`, `prompt_eval_duration_ns`, `eval_duration_ns`, `generation_tps` ve `role` (`"agent"` | `"auditor"`) alanları eklendi.
+   - `compute_generation_tps(eval_count, eval_duration_ns)` sıfıra bölünme ve eksik alanlara karşı korumalı olarak model üretim hızını (`eval_count / (eval_duration_ns / 1e9)`) hesaplar (streaming'e geçmeden, çağrı bitiminde).
+   - `Auditor` çağrıları `role="auditor"` olarak işaretlenir ve doğrudan `llm.completed` telemetrisine yazılır.
+2. **Ortak Gizlilik Korumalı Telemetri Şeması (`src/rumiaxis/hooks/tracer.py`, `src/rumiaxis/core/loop.py`):**
+   - Tüm olaylar tek bir şemayla (`event`, `run_id`, `seq`, `step`, `ts`) artan thread-safe `seq` sayacıyla `trace_{run_id}.jsonl` dosyasına yazılır.
+   - Yeni yaşam döngüsü olayları: `run.started`, `llm.completed` (rol, `latency_ms`, tokenlar, ms süreler, `generation_tps`), `tool.started`, `tool.completed` (`latency_ms`, durum, `arg_hash`, `retry`), `fault.injected`, `recovery`, `audit`, `code_audit`, `branch_recovery`, `escalation`, `run.completed` (`stopped_by`, toplamlar, `wall_ms`).
+   - `_FORBIDDEN_TELEMETRY_KEYS` korumasıyla ham `prompt`, `content`, `output`, `arguments` ve `guidance` alanlarının JSONL'ye sızması engellendi; `experiments/analyze.py` döngü tespiti `arg_hash` üzerinden güncellendi.
+3. **Tek Akıştan JSONL + WebSocket Yayını (`src/rumiaxis/web/runtime.py`):**
+   - `TracerHook(..., on_emit=...)` üzerinden üretilen birebir aynı kayıt `WebTracerHook` aracılığıyla mevcut WebSocket akışında `{"type": "telemetry", "session_id": ..., "data": rec}` olarak yayınlanır ve oturum snapshot'ında (`telemetry`) tutulur.
+
+### Doğrulama
+- `tests/test_commit2_telemetry.py` eklendi (3 yeni test: mock Ollama zamanlama/`generation_tps`, `eval_duration=0`/eksik alan koruması, `seq`/rol ayrımı/JSONL=WS eşitliği/sıfır gizli veri sızıntısı).
+- `pytest -q`: **52/52 geçti**.

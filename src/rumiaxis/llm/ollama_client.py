@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -22,6 +22,24 @@ def _parse_arguments(raw: Any) -> dict[str, Any]:
         except json.JSONDecodeError:
             return {"_raw": raw}
     return {"value": raw}
+
+
+def compute_generation_tps(eval_count: int, eval_duration_ns: int | None) -> float:
+    """Model üretim hızı (token/sn): eval_count / (eval_duration_ns / 1e9).
+
+    Sıfıra bölünmeye ve eksik alanlara karşı korumalıdır; uçtan uca görev hızı
+    değil, yalnızca model üretim hızıdır.
+    """
+    if not eval_count or not eval_duration_ns or eval_duration_ns <= 0:
+        return 0.0
+    return round(eval_count / (eval_duration_ns / 1e9), 2)
+
+
+def _safe_int(value: Any) -> int:
+    try:
+        return max(0, int(value)) if value is not None else 0
+    except (TypeError, ValueError):
+        return 0
 
 
 class OllamaClient:
@@ -50,6 +68,7 @@ class OllamaClient:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
         response_format: str | dict[str, Any] | None = None,
+        role: Literal["agent", "auditor"] = "agent",
     ) -> LLMResponse:
         payload: dict[str, Any] = {
             "model": self.model,
@@ -68,6 +87,8 @@ class OllamaClient:
         resp = self.http.post(f"{self.host}/api/chat", json=payload)
         resp.raise_for_status()
         data = resp.json()
+        latency_s = time.perf_counter() - t0
+
         msg = data.get("message") or {}
         content = msg.get("content") or ""
 
@@ -82,10 +103,22 @@ class OllamaClient:
         if not calls and self.react_fallback and tools:
             calls = parse_react_tool_calls(content)
 
+        prompt_tokens = _safe_int(data.get("prompt_eval_count"))
+        completion_tokens = _safe_int(data.get("eval_count"))
+        load_duration_ns = _safe_int(data.get("load_duration"))
+        prompt_eval_duration_ns = _safe_int(data.get("prompt_eval_duration"))
+        eval_duration_ns = _safe_int(data.get("eval_duration"))
+        gen_tps = compute_generation_tps(completion_tokens, eval_duration_ns)
+
         return LLMResponse(
             content=content,
             tool_calls=calls,
-            prompt_tokens=int(data.get("prompt_eval_count") or 0),
-            completion_tokens=int(data.get("eval_count") or 0),
-            latency_s=time.perf_counter() - t0,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            latency_s=latency_s,
+            load_duration_ns=load_duration_ns,
+            prompt_eval_duration_ns=prompt_eval_duration_ns,
+            eval_duration_ns=eval_duration_ns,
+            generation_tps=gen_tps,
+            role=role,
         )

@@ -54,6 +54,11 @@ class LLMResponse:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     latency_s: float = 0.0
+    load_duration_ns: int = 0
+    prompt_eval_duration_ns: int = 0
+    eval_duration_ns: int = 0
+    generation_tps: float = 0.0
+    role: Literal["agent", "auditor"] = "agent"
 
 
 class LLMClient(Protocol):
@@ -120,6 +125,12 @@ class BaseHook:
         self, ctx: RunContext, call: ToolCall, result: ToolResult
     ) -> ToolResult:
         return result
+
+    def on_run_start(self, ctx: RunContext, max_steps: int = 15) -> None:
+        return None
+
+    def on_run_end(self, ctx: RunContext, stopped_by: str, wall_s: float = 0.0) -> None:
+        return None
 
 
 class Extension(Protocol):

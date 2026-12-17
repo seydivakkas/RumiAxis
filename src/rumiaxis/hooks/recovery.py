@@ -78,14 +78,7 @@ class RecoveryHook(BaseHook):
                 time.sleep(delay)
             retried = self.registry.call(call.name, call.arguments)
             if self.tracer:
-                self.tracer.log(
-                    "tool_call",
-                    step=ctx.step,
-                    name=call.name,
-                    arguments=call.arguments,
-                    retry=True,
-                    **retried.to_dict(),
-                )
+                self.tracer.log_tool_completed(ctx.step, call, retried, retry=True)
             if retried.ok and self.session is not None and self.session.head_id is not None:
                 self.last_clean_node_id = self.session.head_id
             return retried
@@ -140,7 +133,6 @@ class RecoveryHook(BaseHook):
                 "escalation",
                 step=ctx.step,
                 decision=decision,
-                guidance=guidance,
             )
         if decision == "abort":
             ctx.status = "escalated"

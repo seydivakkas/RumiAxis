@@ -38,7 +38,9 @@ def classify_failure(row: pd.Series, traces_dir: Path) -> str:
             if not line.strip():
                 continue
             ev = json.loads(line)
-            if ev.get("event") == "tool_call":
+            if ev.get("event") == "tool.completed":
+                calls[(str(ev.get("tool", "")), str(ev.get("arg_hash", "")))] += 1
+            elif ev.get("event") == "tool_call":
                 calls[(ev["name"], json.dumps(ev.get("arguments"), sort_keys=True))] += 1
     return "loop" if calls and max(calls.values()) > 3 else "stall_max_steps"
 

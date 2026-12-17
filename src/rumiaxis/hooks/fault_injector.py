@@ -5,6 +5,7 @@ from collections import Counter
 from typing import Any
 
 from rumiaxis.core.interfaces import BaseHook, RunContext, ToolCall, ToolResult
+from rumiaxis.hooks.tracer import TracerHook
 
 PROFILES: dict[str, dict[str, dict[str, Any]]] = {
     "none": {},
@@ -29,12 +30,21 @@ class FaultInjectorHook(BaseHook):
 
     name = "fault_injector"
 
-    def __init__(self, profile: dict[str, dict[str, Any]], seed: int = 0) -> None:
+    def __init__(
+        self,
+        profile: dict[str, dict[str, Any]],
+        seed: int = 0,
+        tracer: TracerHook | None = None,
+    ) -> None:
         self.profile = profile
         self.rng = random.Random(seed)
         self.calls: Counter[str] = Counter()
         self.injected: list[tuple[str, str]] = []
         self._pending_corrupt: bool = False
+        self.tracer = tracer
+
+    def set_tracer(self, tracer: TracerHook | None) -> None:
+        self.tracer = tracer
 
     def _should_hit(self, tool_name: str, spec: dict[str, Any]) -> bool:
         self.calls[tool_name] += 1
@@ -54,6 +64,10 @@ class FaultInjectorHook(BaseHook):
         kind = spec["kind"]
         if kind == "timeout":
             self.injected.append((call.name, kind))
+            if self.tracer is not None:
+                self.tracer.log(
+                    "fault.injected", step=ctx.step, tool=call.name, kind=kind
+                )
             return ToolResult(
                 ok=False,
                 error_type="tool_runtime_error",
@@ -62,6 +76,10 @@ class FaultInjectorHook(BaseHook):
             )
         if kind == "silent_drop":
             self.injected.append((call.name, kind))
+            if self.tracer is not None:
+                self.tracer.log(
+                    "fault.injected", step=ctx.step, tool=call.name, kind=kind
+                )
             return ToolResult(ok=True, output="yazıldı", latency_s=0.0)
         if kind == "corrupt":
             self._pending_corrupt = True
@@ -73,6 +91,10 @@ class FaultInjectorHook(BaseHook):
         if self._pending_corrupt and result.ok:
             self._pending_corrupt = False
             self.injected.append((call.name, "corrupt"))
+            if self.tracer is not None:
+                self.tracer.log(
+                    "fault.injected", step=ctx.step, tool=call.name, kind="corrupt"
+                )
             cut = max(1, len(result.output) // 2)
             return ToolResult(
                 ok=True,

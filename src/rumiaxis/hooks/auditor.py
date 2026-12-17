@@ -44,6 +44,7 @@ class Auditor:
         programmatic: dict[int, Callable[[], tuple[bool, str]]] | None = None,
         fail_closed: bool = False,
         structured_json: bool = True,
+        tracer: TracerHook | None = None,
     ) -> None:
         self.llm = llm
         self.reg = readonly_registry
@@ -51,8 +52,32 @@ class Auditor:
         self.programmatic = programmatic or {}
         self.fail_closed = fail_closed
         self.structured_json = structured_json
+        self.tracer = tracer
 
-    def _structured_final_verdict(self, msgs: list[dict]) -> Verdict | None:
+    def _chat_auditor(
+        self,
+        msgs: list[dict],
+        tools: list[dict] | None,
+        *,
+        step: int = 0,
+        response_format: dict | None = None,
+    ):
+        kwargs: dict = {}
+        if response_format is not None:
+            kwargs["response_format"] = response_format
+        try:
+            resp = self.llm.chat(msgs, tools, role="auditor", **kwargs)  # type: ignore[call-arg]
+        except TypeError:
+            if response_format is not None:
+                resp = self.llm.chat(msgs, tools, response_format=response_format)  # type: ignore[call-arg]
+            else:
+                resp = self.llm.chat(msgs, tools)
+        resp.role = "auditor"
+        if self.tracer is not None:
+            self.tracer.log_llm_completed(step, resp, role="auditor")
+        return resp
+
+    def _structured_final_verdict(self, msgs: list[dict], step: int = 0) -> Verdict | None:
         if not self.structured_json:
             return None
         try:
@@ -62,10 +87,11 @@ class Auditor:
                     "content": 'Şimdi araç çağırmadan yalnızca {"pass": true/false, "reason": "kısa gerekçe"} JSON kararını ver.',
                 }
             ]
-            resp = self.llm.chat(
+            resp = self._chat_auditor(
                 final_msgs,
                 tools=None,
-                response_format=AUDIT_VERDICT_SCHEMA,  # type: ignore[call-arg]
+                step=step,
+                response_format=AUDIT_VERDICT_SCHEMA,
             )
             return self._parse(resp.content, fail_closed=self.fail_closed)
         except TypeError:
@@ -79,6 +105,7 @@ class Auditor:
         subtask_desc: str,
         claimed_result: str,
         subtask_id: int | None = None,
+        step: int = 0,
     ) -> Verdict:
         if subtask_id is not None and subtask_id in self.programmatic:
             ok, why = self.programmatic[subtask_id]()
@@ -92,12 +119,12 @@ class Auditor:
             },
         ]
         for _ in range(self.max_steps):
-            resp = self.llm.chat(msgs, self.reg.schemas())
+            resp = self._chat_auditor(msgs, self.reg.schemas(), step=step)
             if not resp.tool_calls:
                 verdict = self._parse(resp.content, fail_closed=self.fail_closed)
                 if not verdict.conclusive:
                     msgs.append({"role": "assistant", "content": resp.content})
-                    retry_verdict = self._structured_final_verdict(msgs)
+                    retry_verdict = self._structured_final_verdict(msgs, step=step)
                     if retry_verdict is not None and retry_verdict.conclusive:
                         return retry_verdict
                 return verdict
@@ -120,7 +147,7 @@ class Auditor:
                         "content": res.to_message_content(),
                     }
                 )
-        retry_verdict = self._structured_final_verdict(msgs)
+        retry_verdict = self._structured_final_verdict(msgs, step=step)
         if retry_verdict is not None and retry_verdict.conclusive:
             return retry_verdict
         return Verdict(
@@ -163,6 +190,8 @@ class AuditorHook(BaseHook):
         self.auditor = auditor
         self.wm = wm
         self.tracer = tracer
+        if self.auditor.tracer is None and tracer is not None:
+            self.auditor.tracer = tracer
 
     def after_tool(
         self, ctx: RunContext, call: ToolCall, result: ToolResult
@@ -181,6 +210,7 @@ class AuditorHook(BaseHook):
             subtask_desc=sub.description,
             claimed_result=str(call.arguments.get("result", "")),
             subtask_id=sid,
+            step=ctx.step,
         )
         if self.tracer:
             self.tracer.log(

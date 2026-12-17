@@ -186,7 +186,7 @@ class ArmableFaultHook(FaultInjectorHook):
 
 
 class WebTracerHook(TracerHook):
-    """Önemli hook olaylarını canlı oturum akışına da yansıtan TracerHook."""
+    """Yapılandırılmış telemetri olaylarını hem JSONL'ye hem WebSocket'e yayınlar."""
 
     def __init__(
         self,
@@ -195,14 +195,28 @@ class WebTracerHook(TracerHook):
         session: WebSession,
         hub: Hub,
     ) -> None:
-        super().__init__(out_dir=out_dir, run_id=run_id)
         self.session = session
         self.hub = hub
+        super().__init__(
+            out_dir=out_dir,
+            run_id=run_id,
+            on_emit=self._emit_ws,
+        )
 
-    def log(self, event: str, step: int = 0, **data: Any) -> None:
-        super().log(event, step=step, **data)
-        if event in TRACKED_HOOK_EVENTS:
-            self.session.add_hook_event(event, {"step": step, **data}, time.time())
+    def _emit_ws(self, rec: dict[str, Any]) -> None:
+        self.session.add_telemetry_event(rec)
+        self.hub.publish_event(
+            self.session.id,
+            {"type": "telemetry", "session_id": self.session.id, "data": rec},
+        )
+        ev_name = rec.get("event")
+        if ev_name in TRACKED_HOOK_EVENTS:
+            data = {
+                k: v
+                for k, v in rec.items()
+                if k not in ("event", "run_id", "ts")
+            }
+            self.session.add_hook_event(str(ev_name), data, float(rec.get("ts", time.time())))
             self.hub.publish_snapshot(self.session)
 
 
@@ -280,6 +294,7 @@ class WebSession:
     active_exts: set[str] = field(default_factory=lambda: {"fs_core", "memory_fts"})
     always_allowed: set[str] = field(default_factory=set)
     hook_events: list[dict[str, Any]] = field(default_factory=list)
+    telemetry_events: list[dict[str, Any]] = field(default_factory=list)
     notes: list[dict[str, Any]] = field(default_factory=list)
     tui_extra: list[dict[str, Any]] = field(default_factory=list)
     pending_approval: dict[str, Any] | None = None
@@ -306,6 +321,12 @@ class WebSession:
                     "ts": ts,
                 }
             )
+
+    def add_telemetry_event(self, rec: dict[str, Any]) -> None:
+        with self.lock:
+            self.telemetry_events.append(dict(rec))
+            if len(self.telemetry_events) > 500:
+                self.telemetry_events = self.telemetry_events[-500:]
 
     def add_note(self, text: str) -> None:
         with self.lock:
@@ -460,9 +481,26 @@ class SessionManager:
                     active_exts=set(item.get("active_exts") or ["fs_core", "memory_fts"]),
                 )
                 sess.hook_events = self._load_trace_hook_events(sid)
+                sess.telemetry_events = self._load_trace_telemetry_events(sid)
                 self._sessions[sid] = sess
         finally:
             store.close()
+
+    def _load_trace_telemetry_events(self, session_id: str) -> list[dict[str, Any]]:
+        trace_path = self.traces_dir / f"trace_{session_id}.jsonl"
+        if not trace_path.exists():
+            return []
+        events: list[dict[str, Any]] = []
+        for line in trace_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if "event" in rec:
+                events.append(rec)
+        return events[-500:]
 
     def _load_trace_hook_events(self, session_id: str) -> list[dict[str, Any]]:
         trace_path = self.traces_dir / f"trace_{session_id}.jsonl"
@@ -711,6 +749,7 @@ class SessionManager:
             wm = WorkingMemory(session.state)
             llm = self._make_llm(session.model)
             tracer = WebTracerHook(self.traces_dir, session.id, session, self.hub)
+            session.fault.set_tracer(tracer)
             events_hook = WebEventsHook(session, self.hub)
             max_steps = int(self.cfg.get("loop", {}).get("max_steps", 25))
 
@@ -889,6 +928,7 @@ class SessionManager:
                 session.status = "hata"
             session.add_note(f"⚠️ LLM/çalışma hatası: {exc}")
         finally:
+            session.fault.set_tracer(None)
             for mext in mcp_exts:
                 with contextlib.suppress(Exception):
                     mext.close()
@@ -1152,6 +1192,7 @@ class SessionManager:
                 session.session_path.rename(bak)
             session.state = TaskState(task_id=session.id, goal="")
             session.hook_events.clear()
+            session.telemetry_events.clear()
             session.notes.clear()
             session.tui_extra.clear()
             session.always_allowed.clear()
@@ -1637,6 +1678,7 @@ class SessionManager:
                 dict(session.pending_escalation) if session.pending_escalation else None
             )
             notes_copy = list(session.notes)
+            telemetry_copy = list(session.telemetry_events)
 
         fts_rows = self._read_fts_memories(20)
         episodic_rows = self._read_episodic_memories(10)
@@ -1659,4 +1701,5 @@ class SessionManager:
             "tui": tui,
             "notes": notes_copy,
             "ablation": ablation_out,
+            "telemetry": telemetry_copy,
         }

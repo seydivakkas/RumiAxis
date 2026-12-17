@@ -219,7 +219,7 @@ def run_one(
     tracer = TracerHook(out_dir=out_dir / "traces", run_id=run_id)
     session = SessionTree(path=out_dir / "sessions" / f"session_{run_id}.jsonl")
     ui = HeadlessBridge()
-    injector = FaultInjectorHook(PROFILES[fault], seed=eff_fault_seed)
+    injector = FaultInjectorHook(PROFILES[fault], seed=eff_fault_seed, tracer=tracer)
 
     hooks = [injector]
     store = pm = None

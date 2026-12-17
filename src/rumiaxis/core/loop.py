@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import time
 from typing import Any
 
 from .extensions import ExtensionManager
@@ -62,78 +63,96 @@ class AgentLoop:
         return msgs
 
     def run(self, ctx: RunContext, max_steps: int = 15) -> RunResult:
+        t_run0 = time.perf_counter()
         if self.ext_manager:
             self.ext_manager.install_loader_tool()
+
+        for hook in self._all_hooks():
+            fn = getattr(hook, "on_run_start", None)
+            if callable(fn):
+                fn(ctx, max_steps=max_steps)
 
         if self.session.head_id is None:
             node = self.session.append("user", {"role": "user", "content": ctx.goal})
             self.ui.on_event(node)
 
         final_text = ""
-        while ctx.status == "running" and ctx.step < max_steps:
-            ctx.step += 1
-            messages = self._build_messages(ctx)
-            resp = self.llm.chat(messages, self.registry.schemas())
-            ctx.prompt_tokens += resp.prompt_tokens
-            ctx.completion_tokens += resp.completion_tokens
+        try:
+            while ctx.status == "running" and ctx.step < max_steps:
+                ctx.step += 1
+                messages = self._build_messages(ctx)
+                resp = self.llm.chat(messages, self.registry.schemas())
+                ctx.prompt_tokens += resp.prompt_tokens
+                ctx.completion_tokens += resp.completion_tokens
 
-            for hook in self._all_hooks():
-                hook.after_llm(ctx, resp)
+                for hook in self._all_hooks():
+                    hook.after_llm(ctx, resp)
 
-            if not resp.tool_calls:
-                node = self.session.append(
+                if not resp.tool_calls:
+                    node = self.session.append(
+                        "assistant",
+                        {"role": "assistant", "content": resp.content},
+                        meta={
+                            "prompt_tokens": resp.prompt_tokens,
+                            "completion_tokens": resp.completion_tokens,
+                            "latency_s": round(resp.latency_s, 3),
+                            "generation_tps": getattr(resp, "generation_tps", 0.0),
+                        },
+                    )
+                    self.ui.on_event(node)
+                    ctx.status = "done"
+                    final_text = resp.content
+                    break
+
+                assistant_node = self.session.append(
                     "assistant",
-                    {"role": "assistant", "content": resp.content},
+                    {
+                        "role": "assistant",
+                        "content": resp.content,
+                        "tool_calls": [
+                            {"function": {"name": c.name, "arguments": c.arguments}}
+                            for c in resp.tool_calls
+                        ],
+                    },
                     meta={
                         "prompt_tokens": resp.prompt_tokens,
                         "completion_tokens": resp.completion_tokens,
                         "latency_s": round(resp.latency_s, 3),
+                        "generation_tps": getattr(resp, "generation_tps", 0.0),
                     },
                 )
-                self.ui.on_event(node)
-                ctx.status = "done"
-                final_text = resp.content
-                break
+                self.ui.on_event(assistant_node)
 
-            assistant_node = self.session.append(
-                "assistant",
-                {
-                    "role": "assistant",
-                    "content": resp.content,
-                    "tool_calls": [
-                        {"function": {"name": c.name, "arguments": c.arguments}}
-                        for c in resp.tool_calls
-                    ],
-                },
-                meta={
-                    "prompt_tokens": resp.prompt_tokens,
-                    "completion_tokens": resp.completion_tokens,
-                    "latency_s": round(resp.latency_s, 3),
-                },
-            )
-            self.ui.on_event(assistant_node)
+                for call in resp.tool_calls:
+                    result = self._execute_tool(ctx, call)
+                    tool_node = self.session.append(
+                        "tool",
+                        {
+                            "role": "tool",
+                            "tool_name": call.name,
+                            "content": result.to_message_content(),
+                        },
+                        meta={
+                            "tool_name": call.name,
+                            "arguments": call.arguments,
+                            **result.to_dict(),
+                        },
+                    )
+                    self.ui.on_event(tool_node)
+                    if ctx.status != "running":
+                        break
 
-            for call in resp.tool_calls:
-                result = self._execute_tool(ctx, call)
-                tool_node = self.session.append(
-                    "tool",
-                    {
-                        "role": "tool",
-                        "tool_name": call.name,
-                        "content": result.to_message_content(),
-                    },
-                    meta={
-                        "tool_name": call.name,
-                        "arguments": call.arguments,
-                        **result.to_dict(),
-                    },
-                )
-                self.ui.on_event(tool_node)
-                if ctx.status != "running":
-                    break
-
-        if ctx.status == "running":
-            ctx.status = "max_steps"
+            if ctx.status == "running":
+                ctx.status = "max_steps"
+        except Exception:
+            ctx.status = "error"
+            raise
+        finally:
+            wall_s = time.perf_counter() - t_run0
+            for hook in self._all_hooks():
+                fn = getattr(hook, "on_run_end", None)
+                if callable(fn):
+                    fn(ctx, stopped_by=ctx.status, wall_s=wall_s)
 
         return RunResult(
             final=final_text,
