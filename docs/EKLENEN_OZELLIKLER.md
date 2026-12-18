@@ -64,3 +64,23 @@ Bu belge, `feat/telemetry-repro-panel` geliştirme serisinde her commit ile Rumi
 ### Doğrulama
 - `tests/test_commit3_live_panel.py` eklendi (3 yeni test: `transient` hata → yeniden deneme → başarı sırası ve WS/JSONL `seq` birebir eşleşmesi; LLM hatasında çalışıyor durumunun kapanması; Node.js ile `LiveRunPanelStore` tekilleştirme, tek çağrı/toplam ayrımı, eski soket reddi ve `reset(sessionId)` kontrolü).
 - `pytest -q`: **55/55 geçti**.
+
+---
+
+## Commit 4 — `eval: add evidence-graded reconciliation task`
+
+### Eklenen Özellikler
+1. **Kanıt Puanlamalı Satış ve İade Mutabakatı Görevi (`tasks/reconciliation.py`):**
+   - Mevcut `tasks/suite.py` (`sum`, `chain`, `report`) görevlerine dokunulmadan eklendi.
+   - Erken kural dosyası (`policy.txt`: onaylı iade, çift `refund_id` tekilleştirme, `VIP + damaged` %10 ek telafi kredisi) ile sonraki sayfalardan (`sales_page1/2.csv`, `refunds_page1/2.csv`) öğrenilen sipariş/iade kayıtlarını birleştirir.
+   - Programatik doğrulayıcı `grade_reconciliation()`: 6 ayrı kontrol (`checks_ratio: X/6`), 3 ayrı kanıt satırı eşleşmesi (`evidence_ratio: Y/3`), kısmi skor (`partial_score`), tam geçme (`full_pass`) ve eksik kontrol/kanıt detaylarını üretir.
+2. **Mantıksal İşleme Bağlı Hata Tetikleyicisi (`src/rumiaxis/hooks/fault_injector.py`):**
+   - `FaultInjectorHook` içine `match_args` desteği ve `refunds_page2_timeout` profili eklendi; araç çağrı sırası yerine doğrudan `refunds_page2.csv` dosyasının ilk okumasında `timeout` tetiklenir.
+3. **6 Koşuluk Duman Testi Koşucusu ve Raporlayıcısı (`experiments/run_reconciliation_smoke.py`):**
+   - 3 profil (`baseline`, `stateful`, `full`) × 2 hata senaryosu (`none`, `refunds_page2_timeout`) × 1 sabit veri örneği = 6 koşu çalıştırır; `manifest.json`, `reconciliation_smoke.csv`, `trace_*.jsonl` ve `analysis/reconciliation_smoke_report.md` üretir.
+   - Kısmi skor, yanlış tamamlama (`false_completion`), insana devir (`escalated`), hata sonrası başarı (`post_fault_success`) ve kanıt satırı doğruluğunu ayrı sütunlarda raporlar.
+
+### Doğrulama
+- `tests/test_commit4_reconciliation.py` eklendi (3 yeni test: tam/kısmi/kanıt puanlama, `match_args` mantıksal tetikleyici, 6 koşulluk smoke + manifest/JSONL).
+- `pytest -q`: **58/58 geçti**.
+- Canlı `qwen3.5:4b` 6 koşulluk duman testi (`analysis/reconciliation_smoke_report.md`): `baseline/none` `6/6` kontrol + `3/3` kanıtla geçti; `refunds_page2_timeout` profilinde `baseline` (`3/6`) ve `stateful` (`2/6`) yanlış tamamlama (`false_completion=1`) üretirken `full` profili yanlış tamamlama üretmeden (`false_completion=0`) kontrollü `escalated` ile insana devretti.

@@ -19,6 +19,13 @@ PROFILES: dict[str, dict[str, dict[str, Any]]] = {
     "corrupt": {
         "read_file": {"kind": "corrupt", "p": 0.25},
     },
+    "refunds_page2_timeout": {
+        "read_file": {
+            "kind": "timeout",
+            "match_args": {"path": "refunds_page2.csv"},
+            "first_n": 1,
+        },
+    },
 }
 
 
@@ -46,11 +53,31 @@ class FaultInjectorHook(BaseHook):
     def set_tracer(self, tracer: TracerHook | None) -> None:
         self.tracer = tracer
 
-    def _should_hit(self, tool_name: str, spec: dict[str, Any]) -> bool:
-        self.calls[tool_name] += 1
+    @staticmethod
+    def _matches_args(spec: dict[str, Any], arguments: dict[str, Any]) -> bool:
+        match_args = spec.get("match_args")
+        if not match_args:
+            return True
+        for key, expected in match_args.items():
+            actual = str(arguments.get(key, "")).replace("\\", "/")
+            exp = str(expected).replace("\\", "/")
+            if actual != exp and not actual.endswith(f"/{exp}"):
+                return False
+        return True
+
+    def _should_hit(
+        self, tool_name: str, spec: dict[str, Any], arguments: dict[str, Any]
+    ) -> bool:
+        if not self._matches_args(spec, arguments):
+            return False
+        counter_key = tool_name
+        if spec.get("match_args"):
+            parts = ",".join(f"{k}={v}" for k, v in sorted(spec["match_args"].items()))
+            counter_key = f"{tool_name}[{parts}]"
+        self.calls[counter_key] += 1
         first_n = spec.get("first_n")
         if first_n is not None:
-            return self.calls[tool_name] <= int(first_n)
+            return self.calls[counter_key] <= int(first_n)
         return self.rng.random() < float(spec.get("p", 1.0))
 
     def before_tool(self, ctx: RunContext, call: ToolCall) -> ToolCall | ToolResult:
@@ -58,7 +85,7 @@ class FaultInjectorHook(BaseHook):
         spec = self.profile.get(call.name)
         if not spec:
             return call
-        if not self._should_hit(call.name, spec):
+        if not self._should_hit(call.name, spec, call.arguments):
             return call
 
         kind = spec["kind"]
