@@ -76,11 +76,11 @@ profiles:
 
 filesystem:
   # İzin verilen ek kök klasörler (workspace her zaman rw olarak dahildir).
-  # Örnek salt-okunur masaüstü bağlantısı:
-  #   - name: desktop
-  #     path: "~/Desktop"
-  #     mode: ro
-  mounts: []
+  # Canlı demo Senaryo 3 için yalnızca hedef Masaüstü klasörü salt-okunur (ro) bağlıdır.
+  mounts:
+    - name: desktop_demo
+      path: "~/Desktop/RumiAxis_Demo_Notlar"
+      mode: ro
   block_sensitive: true
   extra_blocked_patterns: []
 
