@@ -425,3 +425,36 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 ### Doğrulama
 - `tests/test_commit17_mcp_risk_enforcement.py` eklendi (2 test: fail-closed + sahte `readOnlyHint` yıkıcı koruması; 4 araçlı sahte stdio MCP sunucusuyla risk ataması, `.env`/`../`/`@desktop:ro` engeli, çıktı maskeleme, onay kapısı ve `mcp.tool_called` telemetrisi).
 - `pytest -q`: **100/100 geçti** (`node --check` JS temiz).
+
+---
+
+## Commit 18 — `feat: add scheduled recipes and local folder triggers`
+
+### ELI5 Özeti
+*Benzeri:* Çalar saatli bir mutfak asistanı ve posta kutusu zili kurmak: *"Her hafta sadece okuyup özet çıkar"* işi zararsız olduğu için kendiliğinden çalışır; ama *"Klasöre yeni fatura CSV'si düşünce dosya yaz/düzenle"* işi gelince asistan malzemeleri hazırlayıp kapıda bekler — sen **"Onayla"** demeden tek satır bile yazmaz veya silmez.
+
+### Eklenen Özellikler
+1. **Zamanlanmış Tarif ve Klasör Olay Motoru (`src/rumiaxis/core/triggers.py`):**
+   - `TriggerSpec` (`kind="schedule"` zaman aralığı veya `kind="folder"` + `watch_dir` + `glob_pattern`) ve `TriggerManager` (JSON kalıcılığı, dosya `mtime/size` tekilleştirme ve `FilesystemPolicy` ile hassas/dış klasör izleme engeli) eklendi.
+   - **Risk Tabanlı Otomatik Çalıştırma / Onay Kuyruğu:** `risk == "read_only"` tarifler tetiklendiğinde otomatik çalışır (`status="executed"`); `workspace_write`, `exec_or_external` ve `destructive` tarifler asla otomatik yazmaz/silmez — render edilmiş prompt ve parametrelerle **Onay Kuyruğunda (`awaiting_approval`)** kullanıcı kararını bekler.
+2. **REST API ve Oturum Entegrasyonu (`web/runtime.py`, `frontends/server.py`):**
+   - `GET/POST /api/triggers`, `DELETE /api/triggers/{id}`, `POST /api/triggers/poll`, `GET /api/triggers/queue`, `POST /api/triggers/queue/{id}/approve` ve `POST /api/triggers/queue/{id}/reject` uçları eklendi.
+
+### Doğrulama
+- `tests/test_commit18_triggers_and_schedules.py` eklendi (3 test: `read_only` zamanlayıcı otomatik çalışma + aralık koruması, klasör tetikleyici yazma tarifi onay kuyruğu + tekilleştirme + `.ssh`/`../` engeli, FastAPI REST `/triggers` + `/poll` + `/approve` + `/reject` uçtan uca akışı).
+- `pytest -q`: **103/103 geçti**.
+
+---
+
+## Commit 11–18 Serisi Özeti (ELİ5)
+
+| Commit | Kısa Benzetme | Proje Kazanımı |
+|---|---|---|
+| **Commit 11** | Tek satırlık not yerine profil/plan/form taşıyan akıllı tarif kartı | Zengin YAML tarif şeması, 6 hazır tarif, otomatik profil/HTN bağlama ve `/api/files` parametre formu |
+| **Commit 12** | İyi yemeği tarif defterine kaydet, ocağı yakmadan kontrol et, bitince termometreyle ölç | `POST/DELETE /api/recipes`, **Tarif Kaydet**, `preflight` kontrolü ve `AuditorHook` içinde `file_exists`/`py_compile`/`pytest` |
+| **Commit 14** | Koşucunun kronometresi + yanlış anahtarda atan sigorta | `BudgetGuardHook` (`max_steps`/`max_tokens`/`max_wall_s`), benzer argüman/hata devre kesicisi (`budget_exhausted`, `loop_escalated`) |
+| **Commit 13** | Video oyununda bölüm kayıt noktası + maçı baştan oynamadan video tekrarı | Disk destekli `ArtifactStore`, kooperatif `pause`/`resume` ve sıfır LLM/araçlı deterministik `replay_run()` |
+| **Commit 15** | Eski kağıtları klasörde sıkıştır ama duvardaki altın kuralları ve dosya numaralarını koru | Bağlam sıkıştırma (`context.compacted`) ve arayüzden düzenlenebilir `memory_fts` kullanıcı kuralları (`user_rule`) |
+| **Commit 16** | Her iş adımına kendi uzmanını dar alet çantasıyla temiz masada görevlendir | HTN adım bazlı dar profilli izole alt ajanlar (`research-readonly` / `file-organizer` / `sandbox-coder`) + `art_XXX` devri |
+| **Commit 17** | Dışarıdan gelen her elektrikli aleti sigorta kutusundan ve kapı kilidinden geçir | MCP köprüsünde fail-closed 4 katmanlı risk sınıflandırması, `FilesystemPolicy` duvarı ve çıktı sır maskeleme |
+| **Commit 18** | Salt-okunur işler otomatik, yazma/silme işleri kapıda onay kuyruğunda bekleyen çalar saat | Zamanlanmış tarifler, yerel klasör tetikleyicileri ve onay kuyruğu (**103/103 test**) |

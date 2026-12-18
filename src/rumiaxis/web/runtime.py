@@ -25,6 +25,7 @@ from rumiaxis.core.recipes import (
 )
 from rumiaxis.core.replay import replay_run
 from rumiaxis.core.trash import TrashManager
+from rumiaxis.core.triggers import QueuedTriggerRun, TriggerManager
 from rumiaxis.core.interfaces import (
     BaseHook,
     LLMClient,
@@ -420,6 +421,14 @@ class SessionManager:
         self._run_lock = threading.Lock()
         self._sessions: dict[str, WebSession] = {}
         self._ext_catalog_meta = self._compute_ext_catalog_meta()
+        self.triggers = TriggerManager(
+            root=self.root,
+            state_dir=self.state_dir,
+            workspace_dir=self.workspace_dir,
+            policy=FilesystemPolicy.from_config(
+                self.workspace_dir, self.cfg.get("filesystem")
+            ),
+        )
         self._load_sessions()
 
     def _compute_ext_catalog_meta(self) -> list[dict[str, Any]]:
@@ -1962,6 +1971,24 @@ class SessionManager:
             session_path=session.session_path,
             up_to_step=up_to_step,
         )
+
+    def _execute_triggered_item(self, item: QueuedTriggerRun) -> str:
+        sess = self.create(profile=item.profile)
+        applied = self.apply_recipe(sess.id, item.recipe_id, item.params)
+        self.submit(sess.id, applied["prompt"])
+        return sess.id
+
+    def poll_triggers(self, now: float | None = None) -> list[dict[str, Any]]:
+        fired = self.triggers.poll_once(now=now, executor=self._execute_triggered_item)
+        return [q.to_dict() for q in fired]
+
+    def approve_trigger_run(self, queue_id: str) -> dict[str, Any]:
+        res = self.triggers.approve_queued(queue_id, executor=self._execute_triggered_item)
+        return res.to_dict()
+
+    def reject_trigger_run(self, queue_id: str) -> dict[str, Any]:
+        res = self.triggers.reject_queued(queue_id)
+        return res.to_dict()
 
     def undo_last_run(
         self, session_id: str, run_id: str | None = None

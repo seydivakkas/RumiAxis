@@ -108,6 +108,18 @@ class MemoryRuleReq(BaseModel):
     text: str
 
 
+class CreateTriggerReq(BaseModel):
+    id: str | None = None
+    name: str
+    kind: str = "schedule"  # schedule | folder
+    recipe_id: str
+    params: dict[str, Any] = Field(default_factory=dict)
+    interval_s: float = 3600.0
+    watch_dir: str = ""
+    glob_pattern: str = "*.csv"
+    enabled: bool = True
+
+
 def _load_recipes(root: Path) -> list[dict[str, Any]]:
     return [r.to_dict() for r in load_recipes(root)]
 
@@ -279,6 +291,59 @@ def create_app(
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             uploaded.append(rel)
         return {"uploaded": uploaded, "files": manager.list_workspace_files()}
+
+    @app.get("/api/triggers")
+    def list_triggers_ep() -> dict[str, Any]:
+        return {
+            "triggers": manager.triggers.list_triggers(),
+            "queue": manager.triggers.list_queue(),
+        }
+
+    @app.post("/api/triggers")
+    def create_trigger_ep(req: CreateTriggerReq) -> dict[str, Any]:
+        try:
+            spec = manager.triggers.add_trigger(req.model_dump(exclude_none=True))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, PermissionError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "trigger": spec.to_dict()}
+
+    @app.delete("/api/triggers/{trigger_id}")
+    def delete_trigger_ep(trigger_id: str) -> dict[str, Any]:
+        ok = manager.triggers.remove_trigger(trigger_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail=f"Tetikleyici bulunamadı: {trigger_id}")
+        return {"ok": True, "deleted": trigger_id}
+
+    @app.post("/api/triggers/poll")
+    def poll_triggers_ep() -> dict[str, Any]:
+        fired = manager.poll_triggers()
+        return {"ok": True, "fired": fired, "queue": manager.triggers.list_queue()}
+
+    @app.get("/api/triggers/queue")
+    def list_trigger_queue_ep(status: str | None = Query(default=None)) -> dict[str, Any]:
+        return {"queue": manager.triggers.list_queue(status=status)}
+
+    @app.post("/api/triggers/queue/{queue_id}/approve")
+    def approve_trigger_ep(queue_id: str) -> dict[str, Any]:
+        try:
+            item = manager.approve_trigger_run(queue_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, BusyError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"ok": True, "item": item}
+
+    @app.post("/api/triggers/queue/{queue_id}/reject")
+    def reject_trigger_ep(queue_id: str) -> dict[str, Any]:
+        try:
+            item = manager.reject_trigger_run(queue_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"ok": True, "item": item}
 
     @app.get("/api/profiles")
     def get_profiles() -> dict[str, Any]:
