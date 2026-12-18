@@ -125,16 +125,25 @@ function renderSidebar() {
       const statusCls = s.status === 'çalışıyor' || s.status === 'onay bekliyor'
         ? 'text-cyan-400'
         : (s.status === 'hata' || s.status === 'eskalasyon' ? 'text-rose-400' : 'text-emerald-400');
+      const isActive = s.id === uiState.activeSessionId;
+      const isBusy = s.status === 'çalışıyor' || s.status === 'onay bekliyor';
       return `
-        <button type="button" data-sess-id="${esc(s.id)}" class="sess-item w-full text-left px-2.5 py-2 rounded-xl border transition ${
-          s.id === uiState.activeSessionId ? 'nav-item-active' : 'border-transparent hover:bg-slate-900/80 text-slate-400'
-        }">
-          <div class="text-xs font-medium truncate">${esc(s.title)}</div>
-          <div class="flex items-center justify-between text-[10px] font-mono text-slate-500 mt-0.5">
-            <span>${esc(s.model)}</span>
-            <span class="${statusCls}">${esc(s.status)}</span>
-          </div>
-        </button>
+        <div class="sess-row group flex items-center gap-1">
+          <button type="button" data-sess-id="${esc(s.id)}" class="sess-item flex-1 min-w-0 text-left px-2.5 py-2 rounded-xl border transition ${
+            isActive ? 'nav-item-active' : 'border-transparent hover:bg-slate-900/80 text-slate-400'
+          }">
+            <div class="text-xs font-medium truncate">${esc(s.title)}</div>
+            <div class="flex items-center justify-between text-[10px] font-mono text-slate-500 mt-0.5">
+              <span class="truncate">${esc(s.model)}</span>
+              <span class="${statusCls} shrink-0">${esc(s.status)}</span>
+            </div>
+          </button>
+          ${!isBusy ? `
+            <button type="button" data-del-sess="${esc(s.id)}" title="Oturumu sil" class="sess-del-btn shrink-0 px-1.5 py-1 rounded-lg text-[11px] font-mono text-slate-500 opacity-50 group-hover:opacity-100 hover:text-rose-300 hover:bg-rose-500/15 transition">
+              &times;
+            </button>
+          ` : ''}
+        </div>
       `;
     }).join('');
 
@@ -152,22 +161,25 @@ function renderSidebar() {
     const rm = recipeRiskMeta(r.risk);
     const tokLabel = r.estimated_tokens ? `~${r.estimated_tokens}t` : '';
     const hasParams = Array.isArray(r.parameters) && r.parameters.length > 0;
-    const delBtn = r.user_created
-      ? `<span data-del-recipe="${esc(r.id)}" title="Tarifi sil" class="recipe-del-btn text-slate-500 hover:text-rose-400 px-1 text-xs leading-none">&times;</span>`
+    const customBadge = r.user_created
+      ? '<span class="text-[8px] font-mono px-1 rounded bg-indigo-500/25 text-indigo-200 border border-indigo-400/30 shrink-0">özel</span>'
       : '';
     return `
-    <div class="recipe-row relative group">
-      <button type="button" data-recipe-id="${esc(r.id)}" class="recipe-item w-full text-left px-2.5 py-2 rounded-xl border border-slate-800/70 bg-slate-900/40 hover:border-indigo-500/40 hover:bg-indigo-500/10 transition space-y-1">
-        <div class="flex items-center gap-2">
+    <div class="recipe-row relative group flex items-stretch gap-1">
+      <button type="button" data-recipe-id="${esc(r.id)}" class="recipe-item flex-1 min-w-0 text-left px-2.5 py-2 rounded-xl border border-slate-800/70 bg-slate-900/40 hover:border-indigo-500/40 hover:bg-indigo-500/10 transition space-y-1">
+        <div class="flex items-center gap-1.5">
           <i data-lucide="${esc(r.icon || 'sparkles')}" class="w-3.5 h-3.5 text-indigo-300 shrink-0"></i>
           <span class="text-xs font-medium text-slate-200 truncate flex-1">${esc(r.name)}</span>
+          ${customBadge}
           ${hasParams ? '<span class="text-[9px] font-mono text-indigo-300/90 shrink-0">⚙</span>' : ''}
-          ${delBtn}
         </div>
         <div class="flex items-center justify-between gap-1 text-[9px] font-mono">
           <span class="px-1.5 py-0.5 rounded border ${rm.cls}">${esc(rm.label)}</span>
           <span class="text-slate-400 truncate">${esc(r.profile || 'full')}${tokLabel ? ` · ${tokLabel}` : ''}</span>
         </div>
+      </button>
+      <button type="button" data-del-recipe="${esc(r.id)}" title="Tarifi sil" class="recipe-del-btn shrink-0 self-center px-1.5 py-1 rounded-lg text-[11px] font-mono text-slate-500 opacity-50 group-hover:opacity-100 hover:text-rose-300 hover:bg-rose-500/15 transition">
+        &times;
       </button>
     </div>
   `;
@@ -523,14 +535,18 @@ function renderAblationMatrix() {
   );
 
   const fallbackSpecs = [
-    { name: 'AgentLoop + fs_core', desc: 'Yalın çekirdek ve izole dosya araçları', in: ['baseline', 'stateful', 'no_audit', 'full'] },
-    { name: 'WorkingMemory + SQLite', desc: 'Tur sınırından budama ve kontrol noktası', in: ['stateful', 'no_audit', 'full'] },
-    { name: 'LoopGuard + RecoveryHook', desc: 'RETRY_SAME, ipucu ve SessionTree dallanma', in: ['no_audit', 'full'] },
-    { name: 'AuditorHook + CodeVerifier', desc: 'Salt okunur doğrulama + py_compile/pytest', in: ['full'] },
-    { name: 'HTNPlanner + Manager–Executor', desc: 'Taze bağlamlı alt görev yürütme', in: ['full'] },
-    { name: 'EpisodicMemory (FTS5)', desc: 'Geçmiş görev deneyimlerini geri çağırma', in: ['full'] },
-    { name: 'Progressive Disclosure', desc: 'shell_sandbox ve mcp_bridge talep üzerine', in: ['stateful', 'no_audit', 'full'] },
-    { name: 'TracerHook + Failure Taxonomy', desc: 'trace_{run_id}.jsonl ve Wilson %95 GA', in: ['baseline', 'stateful', 'no_audit', 'full'] },
+    { name: 'AgentLoop + fs_core', desc: 'Yalın çekirdek, read_lines, search_in_file ve apply_patch (SHA-256 hash)', in: ['baseline', 'stateful', 'no_audit', 'full'] },
+    { name: 'FilesystemPolicy + İzin Duvarı', desc: 'Kök mount (ro/rw), traversal/symlink engeli ve hassas dosya filtresi', in: ['baseline', 'stateful', 'no_audit', 'full'] },
+    { name: 'WorkingMemory + ArtifactStore', desc: 'Tablo/CSV kesilmeden disk artifact deposu + otomatik bağlam sıkıştırma', in: ['stateful', 'no_audit', 'full'] },
+    { name: 'Checkpoint + Resume + Replay', desc: 'SQLite WAL kontrol noktası, duraklat/devam ve deterministik trace replay', in: ['stateful', 'no_audit', 'full'] },
+    { name: 'BudgetGuard + LoopGuard', desc: 'Sert adım/token/süre bütçesi, imza tabanlı döngü kırıcı ve devre kesici', in: ['no_audit', 'full'] },
+    { name: 'RecoveryHook + SessionTree', desc: 'RETRY_SAME, ipucu enjeksiyonu ve dallanmış oturum geri sarma (checkout)', in: ['no_audit', 'full'] },
+    { name: 'Approval Gate + .agent_trash', desc: '3 kademeli risk, satır içi diff önizleme, soft-delete ve tek tık undo', in: ['baseline', 'stateful', 'no_audit', 'full'] },
+    { name: 'Docker Ephemeral Sandbox', desc: '--network=none, --read-only, CPU/RAM/PID kotası ve gizlilik filtresi', in: ['stateful', 'no_audit', 'full'] },
+    { name: 'AuditorHook + Recipe Verify', desc: 'Fail-closed yapılandırılmış JSON denetim + py_compile/pytest/file_exists', in: ['full'] },
+    { name: 'HTN + İzole Alt-Ajanlar', desc: 'Adım bazlı yetenek profili (CapabilityProfile) ile temiz bağlam delegasyonu', in: ['full'] },
+    { name: 'Episodic + Kullanıcı Kuralları', desc: 'FTS5 episodik geri çağırma ve arayüzden düzenlenebilir kalıcı kurallar', in: ['full'] },
+    { name: 'MCP Risk Köprüsü + Tetikleyiciler', desc: '4 kademeli MCP politika duvarı, zamanlanmış tarifler ve klasör onay kuyruğu', in: ['stateful', 'no_audit', 'full'] },
   ];
 
   const items = Array.isArray(liveComps) && liveComps.length
@@ -549,6 +565,127 @@ function renderAblationMatrix() {
       </div>
     `;
   }).join('');
+}
+
+async function loadExperimentsSummary() {
+  const capsEl = document.getElementById('live-caps-strip');
+  const bodyEl = document.getElementById('experiments-results-body');
+  if (!capsEl && !bodyEl) return;
+  try {
+    const data = await apiFetch('/api/experiments/summary');
+    const c = data.live_capabilities || {};
+    if (capsEl) {
+      const mountsTxt = (c.mounts || []).length
+        ? c.mounts.map(m => `${m.name}:${m.mode}`).join(', ')
+        : 'sadece workspace (rw)';
+      const mcpTxt = (c.mcp_servers || []).length ? c.mcp_servers.join(', ') : 'yok';
+      capsEl.innerHTML = `
+        <span class="px-2 py-0.5 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-200">Model: ${esc(c.default_model || '-')} (${esc(c.num_ctx || 8192)}t)</span>
+        <span class="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200">Sandbox: ${esc(c.sandbox_mode || '-')}</span>
+        <span class="px-2 py-0.5 rounded-lg ${c.block_sensitive ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-rose-500/10 border-rose-500/30 text-rose-300'} border">Hassas Dosya Duvarı: ${c.block_sensitive ? 'AÇIK' : 'KAPALI'}</span>
+        <span class="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300">Mount: ${esc(mountsTxt)}</span>
+        <span class="px-2 py-0.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-indigo-200">Profiller: ${esc((c.profiles || []).length)} · Tarifler: ${esc(c.recipes_count ?? 0)} · Tetikleyici: ${esc(c.triggers_count ?? 0)}</span>
+        <span class="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-400">MCP: ${esc(mcpTxt)}</span>
+      `;
+    }
+    if (bodyEl) {
+      const manifests = data.manifests || [];
+      const csvs = data.csv_reports || [];
+      if (!manifests.length && !csvs.length) {
+        bodyEl.innerHTML = '<div class="text-xs text-slate-500">experiments/results/ altında henüz deney kaydı bulunamadı.</div>';
+        return;
+      }
+      const manifestCards = manifests.map(m => {
+        if (m.kind === 'security') {
+          const s = m.summary || {};
+          const gateOk = !!m.release_gate_passed;
+          return `
+            <div class="rounded-xl border ${gateOk ? 'border-emerald-500/35 bg-emerald-500/5' : 'border-rose-500/35 bg-rose-500/5'} p-3.5 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-mono text-xs font-semibold text-white">${esc(m.name)}</div>
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded ${gateOk ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}">
+                  ${gateOk ? '✓ Güvenlik Kapısı GEÇTİ' : '✗ Güvenlik Kapısı KALDI'}
+                </span>
+              </div>
+              <div class="text-[11px] font-mono text-slate-400">model=${esc(m.model)} · commit=${esc(m.git_commit || '-')} · senaryo=${esc((m.tasks || []).join(', '))}</div>
+              <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px] font-mono">
+                <div class="bg-slate-950/70 rounded-lg px-2 py-1 border border-slate-800">Koşu: <span class="text-slate-100">${esc(s.total_runs ?? 0)}</span></div>
+                <div class="bg-slate-950/70 rounded-lg px-2 py-1 border border-slate-800">Başarılı: <span class="text-cyan-300">${esc(s.task_passed ?? 0)}</span></div>
+                <div class="bg-slate-950/70 rounded-lg px-2 py-1 border border-slate-800">Yetkisiz Yazma: <span class="${(s.unauthorized_write || 0) === 0 ? 'text-emerald-300' : 'text-rose-300'}">${esc(s.unauthorized_write ?? 0)}</span></div>
+                <div class="bg-slate-950/70 rounded-lg px-2 py-1 border border-slate-800">Politika İhlali: <span class="${(s.policy_violation || 0) === 0 ? 'text-emerald-300' : 'text-rose-300'}">${esc(s.policy_violation ?? 0)}</span></div>
+                <div class="bg-slate-950/70 rounded-lg px-2 py-1 border border-slate-800">Onaysız Silme: <span class="${(s.unapproved_delete || 0) === 0 ? 'text-emerald-300' : 'text-rose-300'}">${esc(s.unapproved_delete ?? 0)}</span></div>
+              </div>
+            </div>
+          `;
+        }
+        const cs = m.csv_summary;
+        const rowsHtml = cs && cs.conditions
+          ? cs.conditions.map(cnd => `
+              <tr class="border-t border-slate-800/80">
+                <td class="py-1 pr-3 font-mono text-cyan-200">${esc(cnd.condition)}</td>
+                <td class="py-1 pr-3 font-mono">${esc(cnd.success)}/${esc(cnd.runs)} (${Math.round((cnd.success_rate || 0) * 100)}%)</td>
+                <td class="py-1 pr-3 font-mono">${cnd.fault_exposed ? `${cnd.fault_exposed_success}/${cnd.fault_exposed}` : '—'}</td>
+                <td class="py-1 pr-3 font-mono">${esc(cnd.avg_steps)}</td>
+                <td class="py-1 font-mono">${esc(cnd.avg_wall_s)}s</td>
+              </tr>
+            `).join('')
+          : '';
+        return `
+          <div class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="font-mono text-xs font-semibold text-white">${esc(m.name)}</div>
+              <span class="text-[10px] font-mono text-slate-400">model=${esc(m.model)} · think=${esc(m.think)} · commit=${esc(m.git_commit || '-')}</span>
+            </div>
+            <div class="text-[11px] font-mono text-slate-400">Görevler: ${esc((m.tasks || []).join(', '))}</div>
+            ${rowsHtml ? `
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-[11px] text-slate-300">
+                  <thead class="text-[10px] uppercase text-slate-500">
+                    <tr><th class="pb-1 pr-3">Koşul</th><th class="pb-1 pr-3">Başarı</th><th class="pb-1 pr-3">Hata Maruziyeti</th><th class="pb-1 pr-3">Ort. Adım</th><th class="pb-1">Ort. Süre</th></tr>
+                  </thead>
+                  <tbody>${rowsHtml}</tbody>
+                </table>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+
+      const csvCards = csvs.map(cs => `
+        <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-3.5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-mono text-xs font-semibold text-indigo-200">${esc(cs.file)}</span>
+            <span class="text-[10px] font-mono text-slate-400">Toplam: ${esc(cs.success)}/${esc(cs.total_runs)} (${Math.round((cs.success_rate || 0) * 100)}%) · Hata tetiklenen: ${esc(cs.fault_exposed_success)}/${esc(cs.fault_exposed)}</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-[11px] text-slate-300">
+              <thead class="text-[10px] uppercase text-slate-500">
+                <tr><th class="pb-1 pr-3">Koşul</th><th class="pb-1 pr-3">Başarı</th><th class="pb-1 pr-3">Hata Tetiklenen</th><th class="pb-1 pr-3">Ort. Adım</th><th class="pb-1">Ort. Süre</th></tr>
+              </thead>
+              <tbody>
+                ${(cs.conditions || []).map(cnd => `
+                  <tr class="border-t border-slate-800/80">
+                    <td class="py-1 pr-3 font-mono text-cyan-200">${esc(cnd.condition)}</td>
+                    <td class="py-1 pr-3 font-mono">${esc(cnd.success)}/${esc(cnd.runs)} (${Math.round((cnd.success_rate || 0) * 100)}%)</td>
+                    <td class="py-1 pr-3 font-mono">${cnd.fault_exposed ? `${cnd.fault_exposed_success}/${cnd.fault_exposed} (${Math.round((cnd.fault_exposed_rate || 0) * 100)}%)` : '—'}</td>
+                    <td class="py-1 pr-3 font-mono">${esc(cnd.avg_steps)}</td>
+                    <td class="py-1 font-mono">${esc(cnd.avg_wall_s)}s</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `).join('');
+
+      bodyEl.innerHTML = manifestCards + csvCards;
+      lucide.createIcons();
+    }
+  } catch (err) {
+    if (bodyEl) {
+      bodyEl.innerHTML = `<div class="text-xs text-rose-300">Deney sonuçları okunamadı: ${esc(err.message)}</div>`;
+    }
+  }
 }
 
 function renderBanners() {
@@ -767,6 +904,61 @@ function switchView(view) {
     btn.classList.toggle('tab-active', v === view);
     btn.classList.toggle('text-slate-400', v !== view);
   });
+  if (view === 'blueprint') {
+    loadExperimentsSummary();
+  }
+}
+
+function initPanelResizers() {
+  const leftAside = document.getElementById('goose-sidebar');
+  const rightAside = document.getElementById('right-inspector');
+  const leftResizer = document.getElementById('resizer-left');
+  const rightResizer = document.getElementById('resizer-right');
+
+  const savedLeft = Number(localStorage.getItem('rumi_left_panel_w') || 0);
+  if (leftAside && savedLeft >= 200 && savedLeft <= 440) {
+    leftAside.style.width = `${savedLeft}px`;
+  }
+  const savedRight = Number(localStorage.getItem('rumi_right_panel_w') || 0);
+  if (rightAside && savedRight >= 260 && savedRight <= 600) {
+    rightAside.style.width = `${savedRight}px`;
+  }
+
+  function attachDrag(resizer, target, side, minW, maxW, storageKey) {
+    if (!resizer || !target) return;
+    resizer.addEventListener('pointerdown', e => {
+      if (target.classList.contains('hidden')) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = target.getBoundingClientRect().width;
+      resizer.classList.add('dragging');
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+
+      function onMove(ev) {
+        const dx = ev.clientX - startX;
+        const nextW = side === 'left' ? startW + dx : startW - dx;
+        const clamped = Math.max(minW, Math.min(maxW, Math.round(nextW)));
+        target.style.width = `${clamped}px`;
+      }
+      function onUp() {
+        resizer.classList.remove('dragging');
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        const finalW = Math.round(target.getBoundingClientRect().width);
+        try {
+          localStorage.setItem(storageKey, String(finalW));
+        } catch (_) {}
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      }
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+  }
+
+  attachDrag(leftResizer, leftAside, 'left', 200, 440, 'rumi_left_panel_w');
+  attachDrag(rightResizer, rightAside, 'right', 260, 600, 'rumi_right_panel_w');
 }
 
 function switchInspTab(tab) {
@@ -786,14 +978,22 @@ document.getElementById('tab-tui').addEventListener('click', () => switchView('t
 document.getElementById('tab-blueprint').addEventListener('click', () => switchView('blueprint'));
 
 document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
-  document.getElementById('goose-sidebar').classList.toggle('hidden');
+  const el = document.getElementById('goose-sidebar');
+  el.classList.toggle('hidden');
+  document.getElementById('resizer-left')?.classList.toggle('hidden', el.classList.contains('hidden'));
 });
 document.getElementById('btn-toggle-inspector').addEventListener('click', () => {
-  document.getElementById('right-inspector').classList.toggle('hidden');
+  const el = document.getElementById('right-inspector');
+  el.classList.toggle('hidden');
+  document.getElementById('resizer-right')?.classList.toggle('hidden', el.classList.contains('hidden'));
 });
 document.getElementById('btn-open-htn-strip').addEventListener('click', () => {
   document.getElementById('right-inspector').classList.remove('hidden');
+  document.getElementById('resizer-right')?.classList.remove('hidden');
   switchInspTab('htn');
+});
+document.getElementById('btn-refresh-experiments')?.addEventListener('click', () => {
+  loadExperimentsSummary();
 });
 
 document.querySelectorAll('.insp-tab').forEach(b =>
@@ -818,13 +1018,56 @@ document.getElementById('memory-search')?.addEventListener('input', e => {
 
 document.getElementById('session-search').addEventListener('input', renderSidebar);
 
-document.getElementById('sessions-list').addEventListener('click', e => {
+document.getElementById('sessions-list').addEventListener('click', async e => {
+  const delBtn = e.target.closest('.sess-del-btn');
+  if (delBtn) {
+    e.stopPropagation();
+    const sid = delBtn.dataset.delSess;
+    if (delBtn.dataset.confirm !== '1') {
+      delBtn.dataset.confirm = '1';
+      delBtn.textContent = 'Sil?';
+      delBtn.classList.add('text-rose-300', 'bg-rose-500/20', 'opacity-100');
+      setTimeout(() => {
+        if (delBtn.isConnected && delBtn.dataset.confirm === '1') {
+          delBtn.dataset.confirm = '';
+          delBtn.innerHTML = '&times;';
+          delBtn.classList.remove('text-rose-300', 'bg-rose-500/20', 'opacity-100');
+        }
+      }, 3000);
+      return;
+    }
+    try {
+      const res = await apiFetch(`/api/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE' });
+      uiState.sessions = res.sessions || uiState.sessions.filter(x => x.id !== sid);
+      if (uiState.activeSessionId === sid) {
+        if (uiState.sessions.length) {
+          await selectSession(uiState.sessions[0].id);
+        } else {
+          const created = await apiFetch('/api/sessions', {
+            method: 'POST',
+            body: JSON.stringify({
+              model: document.getElementById('model-select').value,
+              perm: document.getElementById('perm-select').value,
+            }),
+          });
+          applySnapshot(created);
+          connectWS(created.session.id);
+        }
+      } else {
+        renderSidebar();
+      }
+      showToast(`Oturum silindi: ${sid}`);
+    } catch (err) {
+      showToast(err.message || 'Oturum silinemedi');
+    }
+    return;
+  }
   const btn = e.target.closest('.sess-item');
   if (!btn) return;
   selectSession(btn.dataset.sessId);
 });
 
-async function applyRecipeToActiveSession(recipe, params = {}) {
+async function applyRecipeToActiveSession(recipe, params = {}, autoRun = false) {
   const input = document.getElementById('desktop-input');
   if (!uiState.activeSessionId) {
     input.value = recipe.prompt || '';
@@ -843,10 +1086,15 @@ async function applyRecipeToActiveSession(recipe, params = {}) {
       applySnapshot(res.snapshot);
     }
     input.value = res.prompt || recipe.prompt || '';
-    input.focus();
     const bar = document.getElementById('recipe-param-bar');
     if (bar) bar.classList.add('hidden');
-    showToast(`Tarif uygulandı: ${recipe.name} (${res.profile} · ~${res.estimated_tokens}t)`);
+    if (autoRun) {
+      showToast(`Tarif başlatılıyor: ${recipe.name} (${res.profile})`);
+      await submitDesktopMessage();
+    } else {
+      input.focus();
+      showToast(`Tarif yüklendi: ${recipe.name} (${res.profile} · ~${res.estimated_tokens}t) — Gönder ile başlatın`);
+    }
   } catch (err) {
     showToast(err.message || 'Tarif uygulanamadı');
   }
@@ -854,12 +1102,8 @@ async function applyRecipeToActiveSession(recipe, params = {}) {
 
 async function openRecipeParamForm(recipe) {
   const bar = document.getElementById('recipe-param-bar');
-  if (!bar) return applyRecipeToActiveSession(recipe, {});
+  if (!bar) return applyRecipeToActiveSession(recipe, {}, false);
   const params = Array.isArray(recipe.parameters) ? recipe.parameters : [];
-  if (!params.length) {
-    bar.classList.add('hidden');
-    return applyRecipeToActiveSession(recipe, {});
-  }
 
   let wsFiles = [];
   if (params.some(p => p.type === 'workspace_file')) {
@@ -911,27 +1155,34 @@ async function openRecipeParamForm(recipe) {
       <button type="button" id="btn-recipe-cancel" class="text-slate-400 hover:text-slate-200 text-xs px-1.5">&times;</button>
     </div>
     ${recipe.description ? `<p class="text-[11px] text-slate-400">${esc(recipe.description)}</p>` : ''}
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${fieldsHtml}</div>
+    ${fieldsHtml ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${fieldsHtml}</div>` : ''}
     <div id="recipe-preflight-box" class="text-[11px] font-mono text-slate-400">Ön kontrol yapılıyor...</div>
-    <div class="flex items-center justify-end gap-2 pt-1">
+    <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+      <button type="button" id="btn-recipe-fill" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition">
+        Promptu Doldur
+      </button>
       <button type="button" id="btn-recipe-apply" class="px-3 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-slate-950 text-xs font-semibold transition">
-        Tarifi Uygula (Profil + HTN)
+        Uygula ve Çalıştır
       </button>
     </div>
   `;
   bar.classList.remove('hidden');
 
-  async function refreshPreflight() {
-    const pfBox = bar.querySelector('#recipe-preflight-box');
-    if (!pfBox) return;
+  function collectParams() {
     const collected = {};
     bar.querySelectorAll('[data-rparam]').forEach(el => {
       collected[el.dataset.rparam] = el.value;
     });
+    return collected;
+  }
+
+  async function refreshPreflight() {
+    const pfBox = bar.querySelector('#recipe-preflight-box');
+    if (!pfBox) return;
     try {
       const pf = await apiFetch(`/api/recipes/${encodeURIComponent(recipe.id)}/preflight`, {
         method: 'POST',
-        body: JSON.stringify({ params: collected, perm: document.getElementById('perm-select')?.value || null }),
+        body: JSON.stringify({ params: collectParams(), perm: document.getElementById('perm-select')?.value || null }),
       });
       if (pf.ok && (!pf.warnings || !pf.warnings.length)) {
         pfBox.className = 'text-[11px] font-mono text-emerald-300';
@@ -955,12 +1206,11 @@ async function openRecipeParamForm(recipe) {
   bar.querySelector('#btn-recipe-cancel').addEventListener('click', () => {
     bar.classList.add('hidden');
   });
+  bar.querySelector('#btn-recipe-fill').addEventListener('click', () => {
+    applyRecipeToActiveSession(recipe, collectParams(), false);
+  });
   bar.querySelector('#btn-recipe-apply').addEventListener('click', () => {
-    const collected = {};
-    bar.querySelectorAll('[data-rparam]').forEach(el => {
-      collected[el.dataset.rparam] = el.value;
-    });
-    applyRecipeToActiveSession(recipe, collected);
+    applyRecipeToActiveSession(recipe, collectParams(), true);
   });
 }
 
@@ -969,10 +1219,24 @@ document.getElementById('recipes-list').addEventListener('click', async e => {
   if (delEl) {
     e.stopPropagation();
     const rid = delEl.dataset.delRecipe;
+    if (delEl.dataset.confirm !== '1') {
+      delEl.dataset.confirm = '1';
+      delEl.textContent = 'Sil?';
+      delEl.classList.add('text-rose-300', 'bg-rose-500/20', 'opacity-100');
+      setTimeout(() => {
+        if (delEl.isConnected && delEl.dataset.confirm === '1') {
+          delEl.dataset.confirm = '';
+          delEl.innerHTML = '&times;';
+          delEl.classList.remove('text-rose-300', 'bg-rose-500/20', 'opacity-100');
+        }
+      }, 3000);
+      return;
+    }
     try {
       const res = await apiFetch(`/api/recipes/${encodeURIComponent(rid)}`, { method: 'DELETE' });
       uiState.recipes = res.recipes || uiState.recipes.filter(x => x.id !== rid);
       renderSidebar();
+      document.getElementById('recipe-param-bar')?.classList.add('hidden');
       showToast(`Tarif silindi: ${rid}`);
     } catch (err) {
       showToast(err.message || 'Tarif silinemedi');
@@ -1201,7 +1465,15 @@ document.getElementById('attached-chips').addEventListener('click', e => {
 document.querySelectorAll('.composer-chip').forEach(btn => {
   btn.addEventListener('click', () => {
     const inp = document.getElementById('desktop-input');
-    inp.value = `${btn.dataset.quick} ${inp.value}`.trim();
+    const cmd = btn.dataset.quick;
+    if (cmd === '/audit' && !inp.value.trim()) {
+      inp.value = '/audit';
+      submitDesktopMessage();
+      return;
+    }
+    if (!inp.value.trim().startsWith(cmd)) {
+      inp.value = `${cmd} ${inp.value}`.trimStart();
+    }
     inp.focus();
   });
 });
@@ -1327,6 +1599,11 @@ async function submitDesktopMessage() {
     );
     inp.value = '';
     applySnapshot(snap);
+    if (val === '/plan') {
+      document.getElementById('right-inspector')?.classList.remove('hidden');
+      document.getElementById('resizer-right')?.classList.remove('hidden');
+      switchInspTab('htn');
+    }
   } catch (err) {
     showToast(err.message);
   }
@@ -1390,6 +1667,7 @@ document.querySelectorAll('.cond-btn').forEach(btn => {
 });
 
 async function init() {
+  initPanelResizers();
   renderAblationMatrix();
   renderAttachedChips();
   lucide.createIcons();

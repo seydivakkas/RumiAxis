@@ -349,6 +349,10 @@ def create_app(
     def get_profiles() -> dict[str, Any]:
         return {"profiles": list_profiles()}
 
+    @app.get("/api/experiments/summary")
+    def experiments_summary() -> dict[str, Any]:
+        return manager.get_experiments_summary()
+
     @app.get("/api/sessions")
     def list_sessions() -> dict[str, Any]:
         return {"sessions": manager.list_sessions()}
@@ -368,6 +372,20 @@ def create_app(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return manager.build_snapshot(sess)
+
+    @app.delete("/api/sessions/{session_id}")
+    def delete_session(
+        session_id: str, archive: bool = Query(default=False)
+    ) -> dict[str, Any]:
+        try:
+            ok = manager.delete_session(session_id, archive=archive)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except BusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if not ok:
+            raise HTTPException(status_code=404, detail=f"Bilinmeyen oturum: {session_id}")
+        return {"ok": True, "deleted": session_id, "sessions": manager.list_sessions()}
 
     @app.post("/api/sessions/{session_id}/messages")
     def send_message(session_id: str, req: SendMessageReq) -> dict[str, Any]:
@@ -590,7 +608,7 @@ def create_app(
                 try:
                     if mtype == "message":
                         text = str(data.get("text") or "").strip()
-                        if text in ("/plan", "/ext", "/tree", "/audit"):
+                        if text in ("/ext", "/tree"):
                             manager.run_tui_command(session_id, text)
                         elif text:
                             manager.submit(

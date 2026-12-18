@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import csv
 import json
+import shutil
 import sqlite3
 import threading
 import time
@@ -15,12 +17,14 @@ import yaml
 
 from rumiaxis.core.extensions import ExtensionManager
 from rumiaxis.core.fs_policy import FilesystemPolicy
-from rumiaxis.core.profiles import get_profile
+from rumiaxis.core.profiles import get_profile, list_profiles
 from rumiaxis.core.recipes import (
     delete_recipe,
     find_recipe,
+    load_recipes,
     render_recipe,
     run_recipe_preflight,
+    run_recipe_verifications,
     save_recipe,
 )
 from rumiaxis.core.replay import replay_run
@@ -82,43 +86,63 @@ ABLATION_FLAGS: dict[str, dict[str, bool]] = {
 ABLATION_COMPONENTS: list[dict[str, Any]] = [
     {
         "name": "AgentLoop + fs_core",
-        "desc": "Yalın çekirdek ve izole dosya araçları",
+        "desc": "Yalın çekirdek, read_lines, search_in_file ve apply_patch (SHA-256 hash)",
         "in": ["baseline", "stateful", "no_audit", "full"],
     },
     {
-        "name": "WorkingMemory + SQLite",
-        "desc": "Tur sınırından budama ve kontrol noktası",
+        "name": "FilesystemPolicy + İzin Duvarı",
+        "desc": "Kök mount (ro/rw), traversal/symlink engeli ve hassas dosya filtresi",
+        "in": ["baseline", "stateful", "no_audit", "full"],
+    },
+    {
+        "name": "WorkingMemory + ArtifactStore",
+        "desc": "Tablo/CSV kesilmeden disk artifact deposu + otomatik bağlam sıkıştırma",
         "in": ["stateful", "no_audit", "full"],
     },
     {
-        "name": "LoopGuard + RecoveryHook",
-        "desc": "RETRY_SAME, ipucu ve SessionTree dallanma",
+        "name": "Checkpoint + Resume + Replay",
+        "desc": "SQLite WAL kontrol noktası, duraklat/devam ve deterministik trace replay",
+        "in": ["stateful", "no_audit", "full"],
+    },
+    {
+        "name": "BudgetGuard + LoopGuard",
+        "desc": "Sert adım/token/süre bütçesi, imza tabanlı döngü kırıcı ve devre kesici",
         "in": ["no_audit", "full"],
     },
     {
-        "name": "AuditorHook + CodeVerifier",
-        "desc": "Salt okunur doğrulama + py_compile/pytest",
-        "in": ["full"],
+        "name": "RecoveryHook + SessionTree",
+        "desc": "RETRY_SAME, ipucu enjeksiyonu ve dallanmış oturum geri sarma (checkout)",
+        "in": ["no_audit", "full"],
     },
     {
-        "name": "HTNPlanner + Manager–Executor",
-        "desc": "Taze bağlamlı alt görev yürütme",
-        "in": ["full"],
+        "name": "Approval Gate + .agent_trash",
+        "desc": "3 kademeli risk, satır içi diff önizleme, soft-delete ve tek tık undo",
+        "in": ["baseline", "stateful", "no_audit", "full"],
     },
     {
-        "name": "EpisodicMemory (FTS5)",
-        "desc": "Geçmiş görev deneyimlerini geri çağırma",
-        "in": ["full"],
-    },
-    {
-        "name": "Progressive Disclosure",
-        "desc": "shell_sandbox ve mcp_bridge talep üzerine",
+        "name": "Docker Ephemeral Sandbox",
+        "desc": "--network=none, --read-only, CPU/RAM/PID kotası ve gizlilik filtresi",
         "in": ["stateful", "no_audit", "full"],
     },
     {
-        "name": "TracerHook + Failure Taxonomy",
-        "desc": "trace_{run_id}.jsonl ve Wilson %95 GA",
-        "in": ["baseline", "stateful", "no_audit", "full"],
+        "name": "AuditorHook + Recipe Verify",
+        "desc": "Fail-closed yapılandırılmış JSON denetim + py_compile/pytest/file_exists",
+        "in": ["full"],
+    },
+    {
+        "name": "HTN + İzole Alt-Ajanlar",
+        "desc": "Adım bazlı yetenek profili (CapabilityProfile) ile temiz bağlam delegasyonu",
+        "in": ["full"],
+    },
+    {
+        "name": "Episodic + Kullanıcı Kuralları",
+        "desc": "FTS5 episodik geri çağırma ve arayüzden düzenlenebilir kalıcı kurallar",
+        "in": ["full"],
+    },
+    {
+        "name": "MCP Risk Köprüsü + Tetikleyiciler",
+        "desc": "4 kademeli MCP politika duvarı, zamanlanmış tarifler ve klasör onay kuyruğu",
+        "in": ["stateful", "no_audit", "full"],
     },
 ]
 
@@ -668,6 +692,53 @@ class SessionManager:
         self._save_index()
         return sess
 
+    def delete_session(self, session_id: str, *, archive: bool = False) -> bool:
+        """Oturumu bellekten, sessions.json'dan, diskten ve SQLite checkpoint'ten temizler."""
+        session = self.get_session(session_id)
+        with session.lock:
+            if session.running:
+                raise BusyError("Çalışan oturum silinemez; önce duraklatın veya tamamlanmasını bekleyin.")
+
+        with self._lock:
+            removed = self._sessions.pop(session_id, None)
+        if removed is None:
+            return False
+
+        self._save_index()
+
+        art_dir = self.state_dir / "artifacts" / session_id
+        trace_path = self.traces_dir / f"trace_{session_id}.jsonl"
+
+        if archive:
+            arch_dir = self.state_dir / "archived" / session_id
+            arch_dir.mkdir(parents=True, exist_ok=True)
+            if session.session_path.exists():
+                with contextlib.suppress(OSError):
+                    shutil.move(str(session.session_path), str(arch_dir / session.session_path.name))
+            if trace_path.exists():
+                with contextlib.suppress(OSError):
+                    shutil.move(str(trace_path), str(arch_dir / trace_path.name))
+            if art_dir.exists():
+                with contextlib.suppress(OSError):
+                    shutil.move(str(art_dir), str(arch_dir / "artifacts"))
+        else:
+            if session.session_path.exists():
+                with contextlib.suppress(OSError):
+                    session.session_path.unlink()
+            if trace_path.exists():
+                with contextlib.suppress(OSError):
+                    trace_path.unlink()
+            if art_dir.exists():
+                with contextlib.suppress(OSError):
+                    shutil.rmtree(art_dir, ignore_errors=True)
+
+        store = CheckpointStore(self.db_path)
+        try:
+            store.delete(session_id)
+        finally:
+            store.close()
+        return True
+
     def _safe_workspace_file(self, rel: str) -> Path | None:
         base = self.workspace_dir.resolve()
         try:
@@ -706,24 +777,29 @@ class SessionManager:
         if not cleaned:
             raise ValueError("Boş görev gönderilemez")
 
-        if cleaned == "/audit":
-            return self.start_audit(session_id, model=model)
+        if cleaned == "/audit" or cleaned.startswith("/audit "):
+            focus = cleaned[len("/audit") :].strip()
+            return self.start_audit(session_id, model=model, focus=focus)
+
+        if cleaned == "/plan":
+            body = HTNPlanner(session.state).render_tree()
+            session.add_note(f"HTN Görev Ağacı (/plan):\n{body}")
+            session.add_tui_entry("HTN Görev Ağacı (/plan)", "cyan", body)
+            self.hub.publish_snapshot(session)
+            return session
 
         if not self._run_lock.acquire(blocking=False):
             raise BusyError("Başka bir görev çalışıyor")
 
         display_text = cleaned
         goal_body = cleaned
+        force_planning = False
         if goal_body.startswith("/plan "):
+            force_planning = True
             rest = goal_body[len("/plan ") :].strip()
             goal_body = (
-                "Önce set_plan aracıyla görevi alt görevlere ayır, "
+                "Önce set_plan aracıyla görevi kısa alt görevlere ayır, "
                 f"her alt görev bitince complete_subtask çağır. Görev: {rest}"
-            )
-        elif goal_body == "/plan":
-            goal_body = (
-                "Önce set_plan aracıyla görevi alt görevlere ayır, "
-                "her alt görev bitince complete_subtask çağır."
             )
 
         att_blocks: list[str] = []
@@ -757,6 +833,7 @@ class SessionManager:
         t = threading.Thread(
             target=self._run_worker,
             args=(session, full_goal, display_text),
+            kwargs={"force_planning": force_planning},
             daemon=True,
             name=f"rumiaxis-run-{session.id}",
         )
@@ -771,6 +848,7 @@ class SessionManager:
         *,
         resume: bool = False,
         resume_from_step: int = 0,
+        force_planning: bool = False,
     ) -> None:
         store: CheckpointStore | None = None
         pm: PersistentMemory | None = None
@@ -893,6 +971,13 @@ class SessionManager:
                             ext_mgr.activate(ename)
                         except Exception as exc:
                             session.add_note(f"Eklenti etkinleştirilemedi ({ename}): {exc}")
+
+                # /plan komutu veya tariften gelen HTN planı varsa set_plan/complete_subtask (read_only) garanti et
+                if force_planning or bool(session.state.plan):
+                    plan_pm = pm if pm is not None else PersistentMemory(":memory:")
+                    for spec in MemoryExtension(wm, plan_pm).tools(ctx):
+                        if spec.name in ("set_plan", "complete_subtask") and spec.name not in registry.names():
+                            registry.add(spec)
 
                 ro_names = set(
                     self.cfg.get("auditor", {}).get(
@@ -1084,7 +1169,9 @@ class SessionManager:
             self._run_lock.release()
             self.hub.publish_snapshot(session)
 
-    def start_audit(self, session_id: str, model: str | None = None) -> WebSession:
+    def start_audit(
+        self, session_id: str, model: str | None = None, focus: str = ""
+    ) -> WebSession:
         session = self.get_session(session_id)
         if not self._run_lock.acquire(blocking=False):
             raise BusyError("Başka bir görev çalışıyor")
@@ -1098,64 +1185,126 @@ class SessionManager:
         self.hub.publish_snapshot(session)
         t = threading.Thread(
             target=self._audit_worker,
-            args=(session,),
+            args=(session, focus),
             daemon=True,
             name=f"rumiaxis-audit-{session.id}",
         )
         t.start()
         return session
 
-    def _audit_worker(self, session: WebSession) -> None:
+    def _audit_worker(self, session: WebSession, focus: str = "") -> None:
         try:
             done_tasks = [t for t in session.state.plan if t.status == "done"]
+            recipe_verify = list(session.recipe_verify)
+
+            # Plan yoksa son asistan yanıtını + hedefi denetim adayı olarak çıkar
+            fallback_goal = (session.state.goal or "").strip()
+            fallback_reply = ""
             if not done_tasks:
-                session.add_note("Denetlenecek tamamlanmış alt görev bulunamadı.")
+                tree = SessionTree(path=session.session_path)
+                for node in reversed(tree.active_path()):
+                    if node.kind == "assistant" and not fallback_reply:
+                        fallback_reply = str(node.payload.get("content") or "").strip()
+                    elif node.kind == "user" and not fallback_goal:
+                        fallback_goal = str(
+                            node.meta.get("display") or node.payload.get("content") or ""
+                        ).strip()
+                    if fallback_reply and fallback_goal:
+                        break
+
+            if not done_tasks and not fallback_reply and not recipe_verify:
+                session.add_note("Denetlenecek tamamlanmış görev veya asistan yanıtı bulunamadı.")
                 session.add_tui_entry(
                     "AuditorHook (/audit)",
                     "emerald",
-                    "Denetlenecek tamamlanmış alt görev yok.",
+                    "Denetlenecek tamamlanmış görev veya yanıt yok.",
                 )
                 with session.lock:
                     session.status = "tamam"
                 return
 
-            ctx = RunContext(run_id=session.id, goal=session.state.goal, workdir=self.workspace_dir)
-            reg = ToolRegistry()
-            fs_policy = FilesystemPolicy.from_config(
-                self.workspace_dir, self.cfg.get("filesystem")
-            )
-            for spec in FsCoreExtension(policy=fs_policy).tools(ctx):
-                reg.add(spec)
-            ro_reg = reg.subset(
-                {"read_file", "read_lines", "search_in_file", "list_files", "calculator"}
-            )
-            llm = self._make_llm(session.model)
-            auditor = Auditor(
-                llm,
-                ro_reg,
-                max_steps=int(self.cfg.get("auditor", {}).get("max_steps", 4)),
-            )
-
             lines: list[str] = []
-            for sub in done_tasks:
-                verdict = auditor.verify(sub.description, sub.result, subtask_id=sub.id)
-                session.add_hook_event(
-                    "audit",
-                    {
-                        "step": session.state.step,
-                        "subtask_id": sub.id,
-                        "passed": verdict.passed,
-                        "reason": verdict.reason,
-                        "conclusive": verdict.conclusive,
-                    },
-                    time.time(),
-                )
-                lines.append(
-                    f"#{sub.id} {sub.description}: pass={str(verdict.passed).lower()} · {verdict.reason}"
-                )
+
+            # 1) Tarif kaynaklı deterministik verify kontrolleri (file_exists, py_compile, pytest)
+            if recipe_verify:
+                v_ok, v_results = run_recipe_verifications(self.workspace_dir, recipe_verify)
+                for item in v_results:
+                    passed = bool(item.get("passed", False))
+                    label = f"{item.get('kind')}:{item.get('target')}"
+                    detail = str(item.get("detail") or "")
+                    session.add_hook_event(
+                        "audit",
+                        {
+                            "step": session.state.step,
+                            "subtask_id": 0,
+                            "passed": passed,
+                            "reason": f"[verify {label}] {detail}",
+                            "conclusive": True,
+                        },
+                        time.time(),
+                    )
+                    lines.append(f"[verify {label}] pass={str(passed).lower()} · {detail}")
                 self.hub.publish_snapshot(session)
 
-            session.add_tui_entry("AuditorHook (/audit)", "emerald", "\n".join(lines))
+            # 2) LLM tabanlı salt-okunur Auditor doğrulaması
+            if done_tasks or fallback_reply:
+                ctx = RunContext(run_id=session.id, goal=fallback_goal, workdir=self.workspace_dir)
+                reg = ToolRegistry()
+                fs_policy = FilesystemPolicy.from_config(
+                    self.workspace_dir, self.cfg.get("filesystem")
+                )
+                for spec in FsCoreExtension(policy=fs_policy).tools(ctx):
+                    reg.add(spec)
+                ro_names = set(
+                    self.cfg.get("auditor", {}).get(
+                        "readonly_tools",
+                        ["read_file", "read_lines", "search_in_file", "list_files", "calculator"],
+                    )
+                )
+                ro_reg = reg.subset(ro_names)
+                aud_cfg = self.cfg.get("auditor", {})
+                llm = self._make_llm(session.model)
+                auditor = Auditor(
+                    llm,
+                    ro_reg,
+                    max_steps=int(aud_cfg.get("max_steps", 4)),
+                    fail_closed=bool(aud_cfg.get("fail_closed", True)),
+                    structured_json=bool(aud_cfg.get("structured_json", True)),
+                )
+
+                targets: list[tuple[int, str, str]] = []
+                if done_tasks:
+                    for sub in done_tasks:
+                        desc = f"{sub.description} (Odak: {focus})" if focus else sub.description
+                        targets.append((sub.id, desc, sub.result))
+                elif fallback_reply:
+                    desc = fallback_goal or "Son görev yanıtını doğrula"
+                    if focus:
+                        desc = f"{desc} (Odak: {focus})"
+                    targets.append((0, desc, fallback_reply))
+
+                for tid, desc, claim in targets:
+                    verdict = auditor.verify(desc, claim, subtask_id=tid)
+                    session.add_hook_event(
+                        "audit",
+                        {
+                            "step": session.state.step,
+                            "subtask_id": tid,
+                            "passed": verdict.passed,
+                            "reason": verdict.reason,
+                            "conclusive": verdict.conclusive,
+                        },
+                        time.time(),
+                    )
+                    prefix = f"#{tid} " if tid else ""
+                    lines.append(
+                        f"{prefix}{desc[:80]}: pass={str(verdict.passed).lower()} · {verdict.reason}"
+                    )
+                    self.hub.publish_snapshot(session)
+
+            summary = "\n".join(lines) if lines else "Denetim tamamlandı."
+            session.add_note(f"AuditorHook (/audit):\n{summary}")
+            session.add_tui_entry("AuditorHook (/audit)", "emerald", summary)
             with session.lock:
                 session.status = "tamam"
         except Exception as exc:
@@ -1414,19 +1563,26 @@ class SessionManager:
             else:
                 body = "(oturum ağacı boş)"
             session.add_tui_entry("SessionTree (/tree)", "emerald", body)
-        elif cmd == "/audit":
-            audits = [e for e in session.hook_events if e["event"] in ("audit", "code_audit")]
-            if audits:
-                lines = []
-                for e in audits[-5:]:
-                    d = e["data"]
-                    passed = d.get("passed", True)
-                    reason = d.get("reason", "")
-                    lines.append(f"[{e['event']}] pass={str(passed).lower()} · {reason}")
-                body = "\n".join(lines)
-            else:
-                body = "Henüz denetim yok."
-            session.add_tui_entry("AuditorHook (/audit)", "emerald", body)
+        elif cmd == "/audit" or cmd.startswith("/audit "):
+            focus = cmd[len("/audit") :].strip()
+            try:
+                self.start_audit(session_id, focus=focus)
+                session.add_tui_entry(
+                    "AuditorHook (/audit)",
+                    "emerald",
+                    f"Denetim başlatıldı{f' (odak: {focus})' if focus else ''} — sonuçlar canlı akışa düşecek.",
+                )
+            except BusyError:
+                audits = [e for e in session.hook_events if e["event"] in ("audit", "code_audit")]
+                if audits:
+                    lines = [
+                        f"[{e['event']}] pass={str(e['data'].get('passed', True)).lower()} · {e['data'].get('reason', '')}"
+                        for e in audits[-5:]
+                    ]
+                    body = "\n".join(lines)
+                else:
+                    body = "Başka bir görev çalışıyor; mevcut denetim kaydı yok."
+                session.add_tui_entry("AuditorHook (/audit)", "emerald", body)
         else:
             session.add_tui_entry("Kullanıcı", "blue", cmd)
             self.submit(session_id, cmd)
@@ -1884,6 +2040,177 @@ class SessionManager:
             "prompt": rendered.prompt,
             "plan": rendered.plan,
             "snapshot": self.build_snapshot(session),
+        }
+
+    def _summarize_experiment_csv(self, csv_path: Path) -> dict[str, Any] | None:
+        if not csv_path.is_file():
+            return None
+        try:
+            with csv_path.open("r", encoding="utf-8", newline="") as f:
+                rows = list(csv.DictReader(f))
+        except Exception:
+            return None
+        if not rows:
+            return None
+
+        by_cond: dict[str, dict[str, Any]] = {}
+        total_ok = 0
+        total_fault_exp = 0
+        total_fault_ok = 0
+
+        for r in rows:
+            cond = str(r.get("condition") or r.get("profile") or "default").strip()
+            ok = str(r.get("success") or r.get("task_passed") or "0").strip() in ("1", "true", "True")
+            faults = 0
+            try:
+                faults = int(float(r.get("faults_injected") or 0))
+            except ValueError:
+                faults = 0
+            steps = 0.0
+            try:
+                steps = float(r.get("steps") or 0)
+            except ValueError:
+                steps = 0.0
+            wall_s = 0.0
+            try:
+                wall_s = float(r.get("wall_s") or 0)
+            except ValueError:
+                wall_s = 0.0
+
+            bucket = by_cond.setdefault(
+                cond,
+                {
+                    "condition": cond,
+                    "runs": 0,
+                    "success": 0,
+                    "fault_exposed": 0,
+                    "fault_exposed_success": 0,
+                    "_steps_sum": 0.0,
+                    "_wall_sum": 0.0,
+                },
+            )
+            bucket["runs"] += 1
+            if ok:
+                bucket["success"] += 1
+                total_ok += 1
+            if faults > 0:
+                bucket["fault_exposed"] += 1
+                total_fault_exp += 1
+                if ok:
+                    bucket["fault_exposed_success"] += 1
+                    total_fault_ok += 1
+            bucket["_steps_sum"] += steps
+            bucket["_wall_sum"] += wall_s
+
+        cond_list: list[dict[str, Any]] = []
+        for b in by_cond.values():
+            n = max(1, b["runs"])
+            fe = b["fault_exposed"]
+            cond_list.append(
+                {
+                    "condition": b["condition"],
+                    "runs": b["runs"],
+                    "success": b["success"],
+                    "success_rate": round(b["success"] / n, 3),
+                    "fault_exposed": fe,
+                    "fault_exposed_success": b["fault_exposed_success"],
+                    "fault_exposed_rate": round(b["fault_exposed_success"] / fe, 3) if fe else None,
+                    "avg_steps": round(b["_steps_sum"] / n, 1),
+                    "avg_wall_s": round(b["_wall_sum"] / n, 1),
+                }
+            )
+
+        return {
+            "file": csv_path.name,
+            "total_runs": len(rows),
+            "success": total_ok,
+            "success_rate": round(total_ok / len(rows), 3),
+            "fault_exposed": total_fault_exp,
+            "fault_exposed_success": total_fault_ok,
+            "conditions": cond_list,
+        }
+
+    def get_experiments_summary(self) -> dict[str, Any]:
+        """experiments/results/ altındaki gerçek CSV ve manifest.json çıktıları ile canlı yetenekleri döner."""
+        results_dir = (self.root / "experiments" / "results").resolve()
+        manifests: list[dict[str, Any]] = []
+        csv_reports: list[dict[str, Any]] = []
+
+        if results_dir.is_dir():
+            for fp in sorted(results_dir.glob("*.csv"), key=lambda p: p.stat().st_mtime, reverse=True):
+                summary = self._summarize_experiment_csv(fp)
+                if summary:
+                    csv_reports.append(summary)
+
+            for mpath in sorted(
+                results_dir.glob("*/manifest.json"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            ):
+                try:
+                    raw = json.loads(mpath.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if not isinstance(raw, dict):
+                    continue
+                csv_rel = raw.get("output_csv") or raw.get("csv") or ""
+                csv_summary = None
+                if csv_rel:
+                    cand = Path(str(csv_rel))
+                    if not cand.is_absolute():
+                        cand = (self.root / cand).resolve()
+                    if not cand.is_file():
+                        cand = (mpath.parent / Path(str(csv_rel)).name).resolve()
+                    csv_summary = self._summarize_experiment_csv(cand)
+
+                kind = "security" if raw.get("benchmark") else "ablation"
+                manifests.append(
+                    {
+                        "name": mpath.parent.name,
+                        "kind": kind,
+                        "benchmark": raw.get("benchmark") or "",
+                        "created_at": str(raw.get("created_at") or ""),
+                        "git_commit": str(raw.get("git_commit") or "")[:10],
+                        "model": str(raw.get("model") or ""),
+                        "think": raw.get("think"),
+                        "tasks": list(raw.get("tasks") or raw.get("scenarios") or []),
+                        "conditions": list(raw.get("conditions") or raw.get("profiles") or []),
+                        "release_gate_passed": raw.get("release_gate_passed"),
+                        "summary": raw.get("summary"),
+                        "csv_summary": csv_summary,
+                    }
+                )
+
+        fs_cfg = self.cfg.get("filesystem") or {}
+        mounts = list(fs_cfg.get("mounts") or [])
+        sandbox_mode = (
+            f"docker ({self.shell_docker_image})"
+            if self.shell_docker_image
+            else ("host (açık)" if self.allow_host_shell else "kapalı (güvenli varsayılan)")
+        )
+        live_caps = {
+            "default_model": self.default_model,
+            "num_ctx": self.num_ctx,
+            "sandbox_mode": sandbox_mode,
+            "docker_image": self.shell_docker_image,
+            "allow_host_shell": self.allow_host_shell,
+            "block_sensitive": bool(fs_cfg.get("block_sensitive", True)),
+            "mounts": [
+                {"name": m.get("name"), "path": m.get("path"), "mode": m.get("mode", "ro")}
+                for m in mounts
+                if isinstance(m, dict)
+            ],
+            "mcp_servers": [str(m.get("name", "")) for m in self.mcp_configs if m.get("name")],
+            "profiles": [p["name"] for p in list_profiles()],
+            "recipes_count": len(load_recipes(self.root)),
+            "triggers_count": len(self.triggers.list_triggers()),
+            "budgets": dict(self.cfg.get("budgets") or {}),
+        }
+
+        return {
+            "live_capabilities": live_caps,
+            "manifests": manifests,
+            "csv_reports": csv_reports,
         }
 
     def pause_session(self, session_id: str) -> dict[str, Any]:

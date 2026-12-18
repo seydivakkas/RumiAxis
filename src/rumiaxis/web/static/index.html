@@ -39,6 +39,20 @@
       border-color: rgba(34, 211, 238, 0.7);
       background: rgba(34, 211, 238, 0.1);
     }
+    .panel-resizer {
+      width: 5px;
+      cursor: col-resize;
+      background: transparent;
+      transition: background-color 0.15s ease;
+      touch-action: none;
+      user-select: none;
+      position: relative;
+      z-index: 20;
+    }
+    .panel-resizer:hover,
+    .panel-resizer.dragging {
+      background: rgba(34, 211, 238, 0.35);
+    }
   </style>
 </head>
 <body class="h-screen flex flex-col overflow-hidden">
@@ -153,6 +167,9 @@
         </div>
       </div>
     </aside>
+
+    <!-- Left Panel Resizer -->
+    <div id="resizer-left" class="panel-resizer shrink-0 hidden md:block" title="Sol panel genişliğini sürükleyerek ayarla"></div>
 
     <!-- Center Chat-First Canvas -->
     <main class="flex-1 flex flex-col min-w-0 min-h-0 bg-[#090D16]">
@@ -300,6 +317,9 @@
       </div>
     </main>
 
+    <!-- Right Panel Resizer -->
+    <div id="resizer-right" class="panel-resizer shrink-0 hidden md:block" title="Sağ panel genişliğini sürükleyerek ayarla"></div>
+
     <!-- Right Collapsible Inspector Drawer -->
     <aside id="right-inspector" class="w-80 shrink-0 bg-[#0B101B] border-l border-slate-800/80 flex flex-col min-h-0">
       <!-- Inspector Tabs -->
@@ -397,44 +417,64 @@
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div class="panel-glass rounded-2xl p-5 space-y-2">
           <div class="flex items-center gap-2 text-cyan-300 font-semibold text-sm">
-            <i data-lucide="box" class="w-4 h-4"></i>
-            Mini-SWE-agent Sadeliği
+            <i data-lucide="shield-check" class="w-4 h-4"></i>
+            Yalın Çekirdek &amp; Güvenli Yürütme
           </div>
-          <p class="text-xs text-slate-300 leading-relaxed">UI'dan bağımsız ~130 satırlık çekirdek AgentLoop, izole workdir ve bağımsız subprocess / Docker kabuk çalıştırma.</p>
-          <div class="text-[11px] font-mono text-slate-400 pt-1">core/loop.py · shell_sandbox.py</div>
+          <p class="text-xs text-slate-300 leading-relaxed">UI'dan bağımsız AgentLoop, SHA-256 hash kontrollü apply_patch, FilesystemPolicy izin duvarı (ro/rw mount + hassas dosya engeli) ve Docker ephemeral sandbox.</p>
+          <div class="text-[11px] font-mono text-slate-400 pt-1">core/loop.py · fs_policy.py · shell_sandbox.py</div>
         </div>
         <div class="panel-glass rounded-2xl p-5 space-y-2">
           <div class="flex items-center gap-2 text-indigo-300 font-semibold text-sm">
             <i data-lucide="git-branch" class="w-4 h-4"></i>
-            Pi Modülerliği &amp; TUI
+            Pi Modülerliği, Bellek &amp; Dayanıklılık
           </div>
-          <p class="text-xs text-slate-300 leading-relaxed">Hook boru hattı, id + parent_id ağaç yapılı SessionTree (geri sararken eski dalı silmeme) ve aşamalı eklenti yükleme.</p>
-          <div class="text-[11px] font-mono text-slate-400 pt-1">core/session.py · extensions.py</div>
+          <p class="text-xs text-slate-300 leading-relaxed">ArtifactStore (kesilmeden CSV/kod), otomatik bağlam sıkıştırma, SQLite Checkpoint/Pause/Resume, deterministik Trace Replay, BudgetGuard ve döngü kırıcı.</p>
+          <div class="text-[11px] font-mono text-slate-400 pt-1">artifacts.py · replay.py · budget_guard.py · subagent.py</div>
         </div>
         <div class="panel-glass rounded-2xl p-5 space-y-2">
           <div class="flex items-center gap-2 text-emerald-300 font-semibold text-sm">
             <i data-lucide="sparkles" class="w-4 h-4"></i>
-            Goose Kullanıcı Deneyimi
+            Goose UX, Tarifler &amp; Otomasyon
           </div>
-          <p class="text-xs text-slate-300 leading-relaxed">Oturum kenar çubuğu, tek tık tarifler (recipes), açılır-kapanır araç çağrısı kartları, izin modları ve çift yönlü stdio MCP.</p>
-          <div class="text-[11px] font-mono text-slate-400 pt-1">mcp_bridge.py · mcp_server.py</div>
+          <p class="text-xs text-slate-300 leading-relaxed">Yetenek profilli parametreli tarifler (preflight + verify), satır içi diff onay kapısı, .agent_trash/ tek tık geri alma, 4 kademeli MCP köprüsü ve klasör/zaman tetikleyicileri.</p>
+          <div class="text-[11px] font-mono text-slate-400 pt-1">recipes.py · trash.py · mcp_bridge.py · triggers.py</div>
         </div>
+      </div>
+
+      <!-- Live Runtime Capabilities Strip -->
+      <div id="live-caps-strip" class="panel-glass rounded-2xl px-4 py-3 flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-300">
+        <span class="text-slate-500">Canlı çalışma zamanı bilgisi yükleniyor...</span>
       </div>
 
       <div class="panel-glass rounded-2xl p-5 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 class="text-sm font-semibold text-white">Ablasyon Koşulu &amp; Bileşen Eşleşmesi</h2>
-            <p class="text-xs text-slate-400">Bir deney koşulu seçerek hangi Hook ve arayüz bileşenlerinin devrede olduğunu görün.</p>
+            <h2 class="text-sm font-semibold text-white">Ablasyon Koşulu &amp; Canlı Bileşen Matrisi</h2>
+            <p class="text-xs text-slate-400">Bir deney koşulu seçerek aktif oturumda hangi güvenlik, bellek ve kurtarma bileşenlerinin devrede olduğunu anlık görün.</p>
           </div>
           <div class="flex flex-wrap gap-1.5">
             <button type="button" data-cond="baseline" class="cond-btn px-3 py-1.5 rounded-lg text-xs font-mono border border-slate-700 text-slate-300 hover:border-cyan-400 transition">baseline</button>
             <button type="button" data-cond="stateful" class="cond-btn px-3 py-1.5 rounded-lg text-xs font-mono border border-slate-700 text-slate-300 hover:border-cyan-400 transition">stateful</button>
             <button type="button" data-cond="no_audit" class="cond-btn px-3 py-1.5 rounded-lg text-xs font-mono border border-slate-700 text-slate-300 hover:border-cyan-400 transition">no_audit</button>
-            <button type="button" data-cond="full" class="cond-btn tab-active px-3 py-1.5 rounded-lg text-xs font-mono border transition">full (Faz 17+28+41)</button>
+            <button type="button" data-cond="full" class="cond-btn tab-active px-3 py-1.5 rounded-lg text-xs font-mono border transition">full (Tüm Katmanlar)</button>
           </div>
         </div>
         <div id="ablation-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+      </div>
+
+      <!-- Dynamic Experiments & Security Benchmark Results -->
+      <div id="experiments-results-panel" class="panel-glass rounded-2xl p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-white">Gerçek Deney &amp; Güvenlik Sınavı Sonuçları</h2>
+            <p class="text-xs text-slate-400"><code class="font-mono text-cyan-300">experiments/results/</code> altındaki gerçek <code class="font-mono text-cyan-300">manifest.json</code> ve CSV kayıtlarından canlı okunur.</p>
+          </div>
+          <button id="btn-refresh-experiments" type="button" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-mono text-cyan-300 transition flex items-center gap-1.5">
+            <i data-lucide="refresh-cw" class="w-3 h-3"></i>
+            Yenile
+          </button>
+        </div>
+        <div id="experiments-results-body" class="space-y-4 text-xs text-slate-400">Yükleniyor...</div>
       </div>
     </div>
   </section>

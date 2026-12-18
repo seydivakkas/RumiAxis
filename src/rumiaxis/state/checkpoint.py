@@ -63,5 +63,11 @@ class CheckpointStore:
         self.db.commit()
         return self.load_at(task_id, step)
 
+    def delete(self, task_id: str) -> int:
+        """Verilen oturuma ait tüm kontrol noktalarını siler."""
+        cur = self.db.execute("DELETE FROM checkpoints WHERE task_id=?", (task_id,))
+        self.db.commit()
+        return int(cur.rowcount or 0)
+
     def close(self) -> None:
         self.db.close()
