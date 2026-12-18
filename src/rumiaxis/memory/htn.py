@@ -24,12 +24,14 @@ class HTNPlanner:
         description: str,
         parent_id: int | None = None,
         depends_on: list[int] | None = None,
+        profile: str | None = None,
     ) -> Subtask:
         task = Subtask(
             id=self._next_id(),
             description=description,
             parent_id=parent_id,
             depends_on=list(depends_on or []),
+            profile=profile,
         )
         self.state.plan.append(task)
         return task

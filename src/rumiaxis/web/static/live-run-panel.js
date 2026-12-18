@@ -242,6 +242,23 @@
         return true;
       }
 
+      if (ev === 'subagent.completed') {
+        const ok = !!rec.passed;
+        const arts = Array.isArray(rec.artifact_ids) && rec.artifact_ids.length
+          ? ` · ${rec.artifact_ids.join(', ')}`
+          : '';
+        this.items.push({
+          key,
+          seq: rec.seq,
+          step,
+          kind: 'subagent',
+          tone: ok ? 'cyan' : 'rose',
+          summary: `Alt ajan #${rec.subtask_id || '?'} [${rec.profile || 'full'}] · ${ok ? 'geçti' : 'başarısız'}${arts}`,
+          details: rec,
+        });
+        return true;
+      }
+
       if (ev === 'context.compacted') {
         this.items.push({
           key,

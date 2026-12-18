@@ -389,3 +389,20 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 ### Doğrulama
 - `tests/test_commit15_compaction_and_user_rules.py` eklendi (3 yeni test: bağlam sıkıştırma + token düşüşü + sabit kural ve `art_001` korunumu + `context.compacted` telemetrisi, ham dosya/sır kural reddi, REST `/api/memory/rules` CRUD + FTS5 senkronizasyonu).
 - `pytest -q`: **96/96 geçti** (`node --check` tüm JS dosyaları temiz).
+
+---
+
+## Commit 16 — `feat: add isolated sub-agent delegation per HTN step`
+
+### ELI5 Özeti
+*Benzeri:* Bir inşaat projesinde elektrikçiye kepçe, mimara balyoz vermek yerine her iş adımına kendi uzmanını kendi küçük alet çantasıyla (`research-readonly`, `file-organizer`, `sandbox-coder`) temiz bir masada görevlendirmek; işi biten uzmanın da şantiye şefine tüm dağınık müsveddelerini değil yalnızca *"iş bitti, rapor klasör numarası `art_001`"* diye tek satırlık temiz özetini vermesi.
+
+### Eklenen Özellikler
+1. **HTN Adım Bazlı Otomatik Profil Seçimi ve İzole Alt Ajanlar (`orchestrator/manager_executor.py`, `memory/htn.py`, `state/schema.py`):**
+   - `Subtask.profile`, `Subtask.artifact_ids` ve `infer_step_profile()` eklendi: araştırma/inceleme adımları `research-readonly`, dosya/yama adımları `file-organizer`, test/komut adımları `sandbox-coder` profiliyle çalışır.
+   - Her alt adım **kendi temiz `SessionTree` bağlamı** ve dar profil filtrelenmiş `ToolRegistry` ile yürütülür; paylaşımlı `ArtifactStore` sayesinde büyük CSV/JSON/kod çıktıları kesilmeden korunur ancak ham araç gürültüsü ana ajana taşınmaz.
+   - Ana ajana yalnızca doğrulanmış kısa özet ve `art_XXX` artifact ID'leri aktarılır; her alt görev bitiminde `subagent.completed` telemetrisi (`profile`, `tools_count`, `artifact_ids`, `passed`) JSONL + Canlı panele (`live-run-panel.js`) yazılır.
+
+### Doğrulama
+- `tests/test_commit16_isolated_subagents.py` eklendi (2 test: profil çıkarım kuralları; 3 adımlı `research-readonly → file-organizer → sandbox-coder` zincirinde dar araç kısıtlaması, temiz bağlam, `art_001` devri ve sıfır ham içerik sızıntısı).
+- `pytest -q`: **98/98 geçti** (`node --check` JS temiz).

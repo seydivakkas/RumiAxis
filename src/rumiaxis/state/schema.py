@@ -12,6 +12,8 @@ class Subtask(BaseModel):
     result: str = ""
     parent_id: int | None = None
     depends_on: list[int] = Field(default_factory=list)
+    profile: str | None = None
+    artifact_ids: list[str] = Field(default_factory=list)
 
 
 class TaskState(BaseModel):
