@@ -100,6 +100,10 @@ class PreflightRecipeReq(BaseModel):
     perm: str | None = None
 
 
+class ResumeSessionReq(BaseModel):
+    guidance: str = ""
+
+
 def _load_recipes(root: Path) -> list[dict[str, Any]]:
     return [r.to_dict() for r in load_recipes(root)]
 
@@ -301,6 +305,41 @@ def create_app(
     def undo_last(session_id: str, run_id: str | None = None) -> dict[str, Any]:
         try:
             return manager.undo_last_run(session_id, run_id=run_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/{session_id}/pause")
+    def pause_session(session_id: str) -> dict[str, Any]:
+        try:
+            return manager.pause_session(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/{session_id}/resume")
+    def resume_session(session_id: str, req: ResumeSessionReq) -> dict[str, Any]:
+        try:
+            sess = manager.resume_session(session_id, guidance=req.guidance)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except BusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return manager.build_snapshot(sess)
+
+    @app.get("/api/sessions/{session_id}/checkpoints")
+    def get_checkpoints(session_id: str) -> dict[str, Any]:
+        try:
+            return manager.list_checkpoints(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/sessions/{session_id}/replay")
+    def replay_session(
+        session_id: str, up_to_step: int | None = Query(default=None, ge=0)
+    ) -> dict[str, Any]:
+        try:
+            return manager.replay_session(session_id, up_to_step=up_to_step)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 

@@ -23,6 +23,7 @@ from rumiaxis.core.recipes import (
     run_recipe_preflight,
     save_recipe,
 )
+from rumiaxis.core.replay import replay_run
 from rumiaxis.core.trash import TrashManager
 from rumiaxis.core.interfaces import (
     BaseHook,
@@ -50,6 +51,7 @@ from rumiaxis.hooks.recovery import RecoveryHook
 from rumiaxis.hooks.tracer import TracerHook
 from rumiaxis.hooks.working_memory import WorkingMemoryHook
 from rumiaxis.llm.ollama_client import OllamaClient
+from rumiaxis.memory.artifacts import ArtifactStore
 from rumiaxis.memory.episodic import EpisodicMemory
 from rumiaxis.memory.htn import HTNPlanner
 from rumiaxis.memory.persistent import PersistentMemory
@@ -327,6 +329,7 @@ class WebSession:
     escalation_result: tuple[Literal["continue", "abort"], str] | None = field(
         default=None, repr=False
     )
+    pause_event: threading.Event = field(default_factory=threading.Event, repr=False)
 
     def add_hook_event(self, event: str, data: dict[str, Any], ts: float) -> None:
         with self.lock:
@@ -751,13 +754,25 @@ class SessionManager:
         t.start()
         return session
 
-    def _run_worker(self, session: WebSession, full_goal: str, display_text: str) -> None:
+    def _run_worker(
+        self,
+        session: WebSession,
+        full_goal: str,
+        display_text: str,
+        *,
+        resume: bool = False,
+        resume_from_step: int = 0,
+    ) -> None:
         store: CheckpointStore | None = None
         pm: PersistentMemory | None = None
         episodic: EpisodicMemory | None = None
         mcp_exts: list[McpBridgeExtension] = []
         try:
+            session.pause_event.clear()
             tree = SessionTree(path=session.session_path)
+            if resume and session.state.head_node_id:
+                with contextlib.suppress(KeyError):
+                    tree.head_id = session.state.head_node_id
             ui = WebSocketBridge(
                 publish_fn=lambda msg: self.hub.publish_event(session.id, msg),
                 approval_timeout_s=self.approval_timeout_s,
@@ -766,23 +781,40 @@ class SessionManager:
                 workdir=self.workspace_dir,
             )
 
-            # Kullanıcı düğümünü her çalışmada biz ekleriz; böylece takip mesajları
-            # aynı SessionTree'de devam eder ve AgentLoop tekrar eklemez.
-            user_node = tree.append(
-                "user",
-                {"role": "user", "content": full_goal},
-                meta={"display": display_text},
-            )
-            ui.on_event(user_node)
+            # Yeni görevlerde kullanıcı düğümünü ekle; resume sırasında yönerge varsa ekle
+            if not resume or display_text:
+                user_node = tree.append(
+                    "user",
+                    {"role": "user", "content": full_goal},
+                    meta={"display": display_text or full_goal, "resumed": resume},
+                )
+                ui.on_event(user_node)
 
-            ctx = RunContext(run_id=session.id, goal=full_goal, workdir=self.workspace_dir)
+            ctx = RunContext(
+                run_id=session.id,
+                goal=full_goal,
+                workdir=self.workspace_dir,
+                step=resume_from_step if resume else session.state.step,
+                prompt_tokens=session.state.prompt_tokens if resume else 0,
+                completion_tokens=session.state.completion_tokens if resume else 0,
+            )
             with session.lock:
-                session.state.goal = full_goal
+                if not resume or not session.state.goal:
+                    session.state.goal = full_goal
                 session.state.status = "running"
 
-            wm = WorkingMemory(session.state)
+            art_store = ArtifactStore(persist_dir=self.state_dir / "artifacts" / session.id)
+            wm = WorkingMemory(session.state, artifacts=art_store)
             llm = self._make_llm(session.model)
             tracer = WebTracerHook(self.traces_dir, session.id, session, self.hub)
+            if resume:
+                tracer.log(
+                    "run.resumed",
+                    step=ctx.step,
+                    from_step=ctx.step,
+                    head_node_id=tree.head_id or "",
+                    artifact_count=len(art_store.list_metadata()),
+                )
             session.fault.set_tracer(tracer)
             events_hook = WebEventsHook(session, self.hub)
             default_steps = int(self.cfg.get("loop", {}).get("max_steps", 25))
@@ -932,7 +964,15 @@ class SessionManager:
                     )
                 if flags["use_memory"] and store is not None:
                     hooks.append(WorkingMemoryHook(wm, keep_last_turns=keep_turns))
-                    hooks.append(CheckpointHook(store, session.state, tree))
+                    hooks.append(
+                        CheckpointHook(
+                            store,
+                            session.state,
+                            tree,
+                            pause_event=session.pause_event,
+                            tracer=tracer,
+                        )
+                    )
                 hooks.extend(
                     [
                         tracer,
@@ -988,6 +1028,7 @@ class SessionManager:
 
             status_map = {
                 "done": "tamam",
+                "paused": "duraklatıldı",
                 "max_steps": "adım sınırı",
                 "escalated": "eskalasyon",
                 "budget_exhausted": "bütçe doldu",
@@ -1794,6 +1835,92 @@ class SessionManager:
             "plan": rendered.plan,
             "snapshot": self.build_snapshot(session),
         }
+
+    def pause_session(self, session_id: str) -> dict[str, Any]:
+        session = self.get_session(session_id)
+        session.pause_event.set()
+        if not session.running:
+            with session.lock:
+                session.status = "duraklatıldı"
+                session.state.status = "paused"
+            store = CheckpointStore(self.db_path)
+            try:
+                store.save(session.state)
+            finally:
+                store.close()
+            self.hub.publish_snapshot(session)
+        return {"ok": True, "session_id": session.id, "running": session.running}
+
+    def resume_session(self, session_id: str, guidance: str = "") -> WebSession:
+        session = self.get_session(session_id)
+        if not self._run_lock.acquire(blocking=False):
+            raise BusyError("Başka bir ajan görevi şu anda çalışıyor.")
+
+        try:
+            store = CheckpointStore(self.db_path)
+            try:
+                loaded = store.load_latest(session.id)
+            finally:
+                store.close()
+
+            with session.lock:
+                if loaded is not None:
+                    session.state = loaded
+                resume_step = int(session.state.step)
+                goal = (session.state.goal or "").strip()
+                open_tasks = [t.description for t in session.state.plan if t.status != "done"]
+                if not goal and not guidance.strip():
+                    raise ValueError("Devam edilecek kayıtlı görev bulunamadı.")
+                resume_prompt = guidance.strip() or (
+                    f"Kaldığın {resume_step}. adımdan devam et. "
+                    + (
+                        f"Kalan alt görevler: {'; '.join(open_tasks)}"
+                        if open_tasks
+                        else f"Asıl hedef: {goal}"
+                    )
+                )
+                session.running = True
+                session.status = "çalışıyor"
+                session.pause_event.clear()
+        except Exception:
+            self._run_lock.release()
+            raise
+
+        self._save_index()
+        self.hub.publish_snapshot(session)
+        t = threading.Thread(
+            target=self._run_worker,
+            args=(session, resume_prompt, guidance.strip()),
+            kwargs={"resume": True, "resume_from_step": resume_step},
+            daemon=True,
+        )
+        t.start()
+        return session
+
+    def list_checkpoints(self, session_id: str) -> dict[str, Any]:
+        session = self.get_session(session_id)
+        store = CheckpointStore(self.db_path)
+        try:
+            steps = store.list_steps(session.id)
+            latest = store.load_latest(session.id)
+        finally:
+            store.close()
+        return {
+            "session_id": session.id,
+            "steps": steps,
+            "latest": latest.model_dump() if latest is not None else None,
+        }
+
+    def replay_session(
+        self, session_id: str, up_to_step: int | None = None
+    ) -> dict[str, Any]:
+        session = self.get_session(session_id)
+        trace_path = self.traces_dir / f"trace_{session.id}.jsonl"
+        return replay_run(
+            trace_path,
+            session_path=session.session_path,
+            up_to_step=up_to_step,
+        )
 
     def undo_last_run(
         self, session_id: str, run_id: str | None = None

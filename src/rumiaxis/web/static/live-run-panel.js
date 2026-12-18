@@ -13,6 +13,7 @@
   function formatStatusLabel(status) {
     const map = {
       running: 'çalışıyor',
+      paused: 'duraklatıldı',
       awaiting_approval: 'onay bekliyor',
       done: 'tamam',
       max_steps: 'adım sınırı',
@@ -236,6 +237,38 @@
           kind: 'policy',
           tone: allowed ? 'slate' : 'rose',
           summary: `${toolName} [${action}] · ${mount} · ${allowed ? 'izin verildi' : `reddedildi (${reason})`}`,
+          details: rec,
+        });
+        return true;
+      }
+
+      if (ev === 'run.paused') {
+        this.running = false;
+        this.stoppedBy = 'paused';
+        this.status = formatStatusLabel('paused');
+        this.items.push({
+          key,
+          seq: rec.seq,
+          step,
+          kind: 'checkpoint',
+          tone: 'amber',
+          summary: `Duraklatıldı · adım ${step} (kalan HTN: ${rec.open_subtasks || 0})`,
+          details: rec,
+        });
+        return true;
+      }
+
+      if (ev === 'run.resumed') {
+        this.running = true;
+        this.stoppedBy = null;
+        this.status = 'çalışıyor';
+        this.items.push({
+          key,
+          seq: rec.seq,
+          step,
+          kind: 'checkpoint',
+          tone: 'cyan',
+          summary: `Kaldığı yerden devam (adım ${rec.from_step || step})`,
           details: rec,
         });
         return true;

@@ -216,12 +216,73 @@ class ArtifactRecord:
 
 
 class ArtifactStore:
-    """Yapısal (CSV/JSON/kod) ve uzun dosya gözlemlerini kesmeden saklayan depo."""
+    """Yapısal (CSV/JSON/kod) ve uzun dosya gözlemlerini kesmeden saklayan depo.
 
-    def __init__(self) -> None:
+    `persist_dir` verildiğinde artifact içeriklerini ve indeksini diske yazar;
+    oturum devam ettirildiğinde (resume) önceki artifact referanslarını geri yükler.
+    """
+
+    def __init__(self, persist_dir: Path | None = None) -> None:
+        self.persist_dir: Path | None = Path(persist_dir).resolve() if persist_dir else None
         self._records: dict[str, ArtifactRecord] = {}
         self._by_path: dict[str, str] = {}
         self._seq: int = 0
+        if self.persist_dir is not None:
+            self._load_from_disk()
+
+    def _load_from_disk(self) -> None:
+        assert self.persist_dir is not None
+        idx_path = self.persist_dir / "index.json"
+        if not idx_path.is_file():
+            return
+        try:
+            items = json.loads(idx_path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if not isinstance(items, list):
+            return
+        for meta in items:
+            if not isinstance(meta, dict):
+                continue
+            art_id = str(meta.get("artifact_id") or "").strip()
+            path = str(meta.get("path") or "").strip()
+            if not art_id or not path:
+                continue
+            data_file = self.persist_dir / f"{art_id}.txt"
+            if not data_file.is_file():
+                continue
+            content = data_file.read_text(encoding="utf-8", errors="replace")
+            rec = ArtifactRecord(
+                artifact_id=art_id,
+                path=path,
+                kind=str(meta.get("kind") or "text"),
+                content=content,
+                total_lines=int(meta.get("total_lines", len(content.splitlines()))),
+                total_chars=int(meta.get("total_chars", len(content))),
+                sha256=str(meta.get("sha256") or ""),
+                summary=str(meta.get("summary") or ""),
+                schema_hint=str(meta.get("schema_hint") or ""),
+                written=bool(meta.get("written", False)),
+            )
+            self._records[art_id] = rec
+            self._by_path[path] = art_id
+            if art_id.startswith("art_"):
+                try:
+                    self._seq = max(self._seq, int(art_id.split("_", 1)[1]))
+                except ValueError:
+                    pass
+
+    def _save_to_disk(self, rec: ArtifactRecord) -> None:
+        if self.persist_dir is None:
+            return
+        self.persist_dir.mkdir(parents=True, exist_ok=True)
+        (self.persist_dir / f"{rec.artifact_id}.txt").write_text(
+            rec.content, encoding="utf-8"
+        )
+        (self.persist_dir / "index.json").write_text(
+            json.dumps(self.list_metadata(), indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
 
     @staticmethod
     def normalize_id(ref: str) -> str:
@@ -263,6 +324,7 @@ class ArtifactStore:
             written=written,
         )
         self._records[artifact_id] = rec
+        self._save_to_disk(rec)
         return rec
 
     def get(self, ref: str) -> ArtifactRecord | None:

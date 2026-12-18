@@ -77,10 +77,16 @@ class AgentLoop:
             self.ui.on_event(node)
 
         final_text = ""
+        steps_this_run = 0
         try:
-            while ctx.status == "running" and ctx.step < max_steps:
+            while ctx.status == "running" and steps_this_run < max_steps:
                 ctx.step += 1
+                steps_this_run += 1
                 messages = self._build_messages(ctx)
+                if ctx.status != "running":
+                    ctx.step -= 1
+                    steps_this_run -= 1
+                    break
                 resp = self.llm.chat(messages, self.registry.schemas())
                 ctx.prompt_tokens += resp.prompt_tokens
                 ctx.completion_tokens += resp.completion_tokens
@@ -147,7 +153,7 @@ class AgentLoop:
 
             if ctx.status == "running":
                 ctx.status = "max_steps"
-            elif ctx.status in ("budget_exhausted", "loop_escalated") and not final_text:
+            elif ctx.status in ("paused", "budget_exhausted", "loop_escalated") and not final_text:
                 final_text = str(
                     ctx.metadata.get("handoff_summary")
                     or f"Görev güvenli biçimde durduruldu ({ctx.status})."

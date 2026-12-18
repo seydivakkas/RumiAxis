@@ -349,3 +349,24 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 ### Doğrulama
 - `tests/test_commit14_budgets_and_circuit_breakers.py` eklendi (4 yeni test: `max_tokens` yarım bulgu devri + `budget.exhausted`, `max_wall_s` süre kesicisi, normalleştirilmiş benzer argüman döngüsü + üst üste aynı hata `loop_escalated` kesicisi, Node.js `LiveRunPanelStore` durum kapanışı).
 - `pytest -q`: **91/91 geçti** (`node --check` JS temiz).
+
+---
+
+## Commit 13 — `feat: add run checkpoints, pause/resume, and trace replay`
+
+### ELI5 Özeti
+*Benzeri:* Uzun bir video oyununda her bölüm sonunda "kayıt noktası" (checkpoint) almak: elektrik kesilse ya da mola versen bile 1. bölüme dönmeden kaldığın odadan ve çantandaki eşyalarla (`art_001`) devam etmek (`resume`); üstelik bir yerde takıldıysan maçı baştan oynamadan video kaydını adım adım geri sarıp izlemek (`replay`).
+
+### Eklenen Özellikler
+1. **Kalıcı Adım Checkpoint'i ve Disk Destekli Artifact'ler (`memory/artifacts.py`, `state/schema.py`, `hooks/checkpoint.py`):**
+   - `ArtifactStore(persist_dir=...)` yapısal CSV/JSON/kod çıktılarını diske (`state_dir/artifacts/<session_id>/`) kaydeder ve devam etmede (resume) tam içeriğiyle geri yükler.
+   - `TaskState.tool_history` her araç çağrısının kompakt özetini (ham argüman/içerik sızdırmadan) SQLite checkpoint'ine yazar; `CheckpointHook` kooperatif duraklatma (`pause_event` → `ctx.status = "paused"`, `run.paused` telemetrisi) ve koşu sonu kaydetme desteği kazandı.
+2. **Duraklatma ve Kaldığı Yerden Devam (`core/loop.py`, `web/runtime.py`, `frontends/server.py`, `live-run-panel.js`):**
+   - `AgentLoop` kaldığı adım numarasından (`ctx.step`) devam ederek `paused` / `resumed` geçişlerini bozulmadan yürütür.
+   - `POST /api/sessions/{id}/pause`, `POST /api/sessions/{id}/resume` ve `GET /api/sessions/{id}/checkpoints` uçları eklendi; devam eden oturum son SQLite checkpoint'i + `SessionTree.head_id` + disk artifact'leriyle `run.resumed` olayı üreterek kaldığı yerden sürdürür.
+3. **Deterministik Trace Replay (`src/rumiaxis/core/replay.py`, `GET /api/sessions/{id}/replay`):**
+   - Hiçbir LLM veya araç çağırmadan (`live_calls_made=0`) `trace_{run_id}.jsonl` + `session_{run_id}.jsonl` dosyalarından adım adım zaman çizelgesi, token/araç toplamları, hata/kurtarma zinciri ve `deterministic_digest` üretir; `up_to_step` ile belirli bir adıma kadar zaman yolculuğu incelemesi destekler.
+
+### Doğrulama
+- `tests/test_commit13_checkpoints_resume_replay.py` eklendi (2 kapsamlı uçtan uca test: duraklatma → SQLite + disk artifact yeniden yükleme → kaldığı adımdan devam → deterministik replay + `up_to_step`; REST `/pause`, `/resume`, `/checkpoints`, `/replay` akışı).
+- `pytest -q`: **93/93 geçti** (`node --check` JS temiz).
