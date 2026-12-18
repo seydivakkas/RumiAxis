@@ -50,6 +50,7 @@ DEFAULT_SENSITIVE_FILE_PATTERNS: tuple[str, ...] = (
 
 # Varsayılan hassas dizin parçaları (yol bileşeni bazında)
 DEFAULT_SENSITIVE_DIR_SEGMENTS: tuple[str, ...] = (
+    ".agent_trash",
     ".ssh",
     ".gnupg",
     ".aws",

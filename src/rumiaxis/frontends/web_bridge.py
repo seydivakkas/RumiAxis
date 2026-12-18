@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import threading
 import uuid
+from pathlib import Path
 from typing import Any, Callable, Literal
 
 from rumiaxis.core.interfaces import RiskLevel, SessionNode, ToolCall
+from rumiaxis.core.trash import build_action_preview
 
 ApprovalDecision = Literal[
     "approve_once", "approve_session", "deny", "once", "always"
@@ -17,7 +19,8 @@ class WebSocketBridge:
 
     - on_event(node): Her SessionNode olayını JSON olarak yayınlar.
     - confirm_action(call, risk): Kullanıcıdan approve_once | approve_session | deny
-      kararı gelene kadar threading.Event + timeout ile bekler.
+      kararı gelene kadar threading.Event + timeout ile bekler; diff/dosya listesi
+      önizlemesi üretir ve oturumu awaiting_approval durumuna alır.
     - escalate(summary): Kullanıcıdan continue | abort kararı gelene kadar bekler.
     """
 
@@ -28,6 +31,10 @@ class WebSocketBridge:
         approval_timeout_s: float = 600.0,
         session: Any | None = None,
         on_state_change: Callable[[], None] | None = None,
+        workdir: Path | None = None,
+        policy: Any | None = None,
+        tracer: Any | None = None,
+        confirm_critical_writes: bool = True,
     ) -> None:
         self._publish = publish_fn
         self.auto_approve: set[RiskLevel] = (
@@ -38,6 +45,10 @@ class WebSocketBridge:
         self.approval_timeout_s = approval_timeout_s
         self.session = session
         self._on_state_change = on_state_change
+        self.workdir = workdir
+        self.policy = policy
+        self.tracer = tracer
+        self.confirm_critical_writes = confirm_critical_writes
 
         self._lock = threading.RLock()
         self.always_allowed: set[str] = (
@@ -50,6 +61,20 @@ class WebSocketBridge:
         self._pending_escalation: dict[str, Any] | None = None
         self._escalation_event: threading.Event | None = None
         self._escalation_result: tuple[Literal["continue", "abort"], str] | None = None
+
+    def set_context(
+        self,
+        *,
+        workdir: Path | None = None,
+        policy: Any | None = None,
+        tracer: Any | None = None,
+    ) -> None:
+        if workdir is not None:
+            self.workdir = workdir
+        if policy is not None:
+            self.policy = policy
+        if tracer is not None:
+            self.tracer = tracer
 
     @property
     def pending_approval(self) -> dict[str, Any] | None:
@@ -86,31 +111,55 @@ class WebSocketBridge:
         self._emit({"type": "telemetry", "data": dict(rec)})
 
     def confirm_action(self, call: ToolCall, risk: RiskLevel) -> bool:
-        if self.session is not None and getattr(self.session, "perm", None) == "auto":
-            return True
-        if risk in self.auto_approve:
-            return True
-        with self._lock:
-            if call.name in self.always_allowed:
+        preview = build_action_preview(
+            self.workdir,
+            call.name,
+            call.arguments,
+            policy=self.policy,
+        )
+        is_destructive = risk == "destructive"
+        is_critical_write = (
+            self.confirm_critical_writes
+            and call.name == "write_file"
+            and bool(preview.get("critical_write"))
+        )
+
+        if not is_destructive:
+            if self.session is not None and getattr(self.session, "perm", None) == "auto":
                 return True
+            if not is_critical_write and risk in self.auto_approve:
+                return True
+            with self._lock:
+                if call.name in self.always_allowed:
+                    return True
 
         request_id = uuid.uuid4().hex[:8]
         args_str = ", ".join(
             f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in call.arguments.items()
         )
         text = f"{call.name}({args_str})"
-        subtitle = (
-            "Workspace içi bağımsız subprocess · zaman aşımı 20 sn"
-            if call.name == "run_shell"
-            else f"risk: {risk}"
-        )
+        if call.name == "run_shell":
+            subtitle = "Workspace içi kabuk komutu · zaman aşımı 20 sn"
+        elif is_destructive:
+            subtitle = "Yıkıcı işlem (soft-delete → .agent_trash/) · insan onayı zorunlu"
+        elif is_critical_write:
+            subtitle = "Kritik dosya düzenleme (büyük üzerine yazma) · diff önizlemesini kontrol edin"
+        else:
+            subtitle = f"risk: {risk}"
+
         req_payload = {
             "request_id": request_id,
             "tool": call.name,
             "args": dict(call.arguments),
             "risk": risk,
+            "state": "awaiting_approval",
             "text": text,
             "subtitle": subtitle,
+            "diff": str(preview.get("diff") or ""),
+            "affected_files": list(preview.get("affected_files") or []),
+            "soft_delete": bool(preview.get("soft_delete")),
+            "critical_write": is_critical_write,
+            "allow_session_bypass": not is_destructive,
         }
 
         ev = threading.Event()
@@ -123,7 +172,21 @@ class WebSocketBridge:
                 self.session.pending_approval = dict(req_payload)
                 self.session.approval_event = ev
                 self.session.approval_decision = None
-                self.session.status = "onay bekliyor"
+                self.session.status = "awaiting_approval"
+
+        if self.tracer is not None:
+            log_fn = getattr(self.tracer, "log", None)
+            if callable(log_fn):
+                log_fn(
+                    "approval.requested",
+                    step=int(getattr(getattr(self.session, "state", None), "step", 0) or 0),
+                    tool=call.name,
+                    risk=risk,
+                    request_id=request_id,
+                    state="awaiting_approval",
+                    affected_count=len(req_payload["affected_files"]),
+                    soft_delete=req_payload["soft_delete"],
+                )
 
         self._emit({"type": "approval_required", "data": req_payload})
         if self._on_state_change is not None:
@@ -139,7 +202,7 @@ class WebSocketBridge:
             raw_decision = (
                 (self._approval_decision or sess_dec) if signaled else "deny"
             )
-            if raw_decision in ("approve_session", "always"):
+            if raw_decision in ("approve_session", "always") and not is_destructive:
                 self.always_allowed.add(call.name)
             allowed = raw_decision in (
                 "approve_once",
@@ -157,6 +220,19 @@ class WebSocketBridge:
                 self.session.approval_event = None
                 self.session.approval_decision = None
                 self.session.status = "çalışıyor"
+
+        if self.tracer is not None:
+            log_fn = getattr(self.tracer, "log", None)
+            if callable(log_fn):
+                log_fn(
+                    "approval.resolved",
+                    step=int(getattr(getattr(self.session, "state", None), "step", 0) or 0),
+                    tool=call.name,
+                    risk=risk,
+                    request_id=request_id,
+                    decision=raw_decision,
+                    allowed=allowed,
+                )
 
         self._emit(
             {

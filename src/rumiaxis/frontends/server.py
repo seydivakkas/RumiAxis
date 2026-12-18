@@ -251,6 +251,13 @@ def create_app(
             raise HTTPException(status_code=409, detail="Bekleyen onay bulunamadı")
         return {"ok": True}
 
+    @app.post("/api/sessions/{session_id}/undo")
+    def undo_last(session_id: str, run_id: str | None = None) -> dict[str, Any]:
+        try:
+            return manager.undo_last_run(session_id, run_id=run_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.post("/api/sessions/{session_id}/escalations/{request_id}")
     def escalate(session_id: str, request_id: str, req: EscalationReq) -> dict[str, Any]:
         try:

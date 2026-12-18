@@ -174,12 +174,23 @@ class AgentLoop:
             result = current
         else:
             spec = self.registry.get(current.name)
-            if spec is not None and not self.ui.confirm_action(current, spec.risk):
-                result = ToolResult(
-                    ok=False,
-                    error_type="permission_denied",
-                    error=f"'{current.name}' çağrısı kullanıcı tarafından reddedildi",
-                )
+            if spec is not None:
+                prev_status = ctx.status
+                if spec.risk in ("destructive", "exec_or_external"):
+                    ctx.status = "awaiting_approval"
+                try:
+                    approved = self.ui.confirm_action(current, spec.risk)
+                finally:
+                    if ctx.status == "awaiting_approval":
+                        ctx.status = prev_status
+                if not approved:
+                    result = ToolResult(
+                        ok=False,
+                        error_type="permission_denied",
+                        error=f"'{current.name}' çağrısı kullanıcı tarafından reddedildi",
+                    )
+                else:
+                    result = self.registry.call(current.name, current.arguments)
             else:
                 result = self.registry.call(current.name, current.arguments)
 

@@ -7,6 +7,7 @@ from typing import Any
 
 from rumiaxis.core.fs_policy import FilesystemPolicy
 from rumiaxis.core.interfaces import Hook, RunContext, ToolSpec
+from rumiaxis.core.trash import TRASH_DIR_NAME, TrashManager
 from rumiaxis.memory.artifacts import (
     ArtifactStore,
     format_line_slice,
@@ -80,6 +81,8 @@ class FsCoreExtension:
 
     def tools(self, ctx: RunContext) -> list[ToolSpec]:
         policy = self._effective_policy(ctx)
+        trash = TrashManager(policy.workspace_root)
+        ctx.metadata["trash_manager"] = trash
         max_read_chars = self.max_read_chars
         max_slice_chars = self.max_slice_chars
 
@@ -148,9 +151,24 @@ class FsCoreExtension:
 
         def write_file(path: str, content: str) -> str:
             target = policy.authorize(path, action="write", tool="write_file", ctx=ctx)
+            trash.backup_before_edit(target, run_id=ctx.run_id)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
             return f"{len(content)} karakter yazıldı"
+
+        def delete_file(path: str) -> str:
+            target = policy.authorize(path, action="delete", tool="delete_file", ctx=ctx)
+            rec = trash.soft_delete(target, run_id=ctx.run_id)
+            return (
+                f"'{rec['orig_rel']}' güvenli biçimde geri dönüşüm kutusuna taşındı "
+                f"({TRASH_DIR_NAME}/{rec['backup_rel']}); geri almak için undo_last_run kullan."
+            )
+
+        def undo_last_run(run_id: str = "") -> str:
+            summary = trash.undo_last_run(run_id=run_id.strip() or None)
+            if not summary.ok:
+                return summary.message
+            return summary.message
 
         def list_files(path: str = "") -> list[str]:
             req = (path or "").strip()
@@ -236,7 +254,7 @@ class FsCoreExtension:
             ),
             ToolSpec(
                 name="write_file",
-                description="Yazma izinli (rw) workspace içine dosya yaz.",
+                description="Yazma izinli (rw) workspace içine dosya yaz (yazma öncesi otomatik yedek alınır).",
                 parameters={
                     "properties": {
                         "path": {"type": "string"},
@@ -245,6 +263,32 @@ class FsCoreExtension:
                     "required": ["path", "content"],
                 },
                 fn=write_file,
+                risk="workspace_write",
+            ),
+            ToolSpec(
+                name="delete_file",
+                description="Dosyayı kalıcı silmek yerine zaman damgalı .agent_trash/ klasörüne taşır (insan onayı gerekir).",
+                parameters={
+                    "properties": {"path": {"type": "string"}},
+                    "required": ["path"],
+                },
+                fn=delete_file,
+                risk="destructive",
+            ),
+            ToolSpec(
+                name="undo_last_run",
+                description="Son (veya belirtilen) koşudaki silme ve dosya düzenlemelerini .agent_trash/ yedeklerinden geri alır.",
+                parameters={
+                    "properties": {
+                        "run_id": {
+                            "type": "string",
+                            "description": "Opsiyonel koşu kimliği (boş bırakılırsa en son koşu geri alınır)",
+                            "default": "",
+                        }
+                    },
+                    "required": [],
+                },
+                fn=undo_last_run,
                 risk="workspace_write",
             ),
             ToolSpec(

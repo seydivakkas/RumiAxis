@@ -15,6 +15,7 @@ import yaml
 
 from rumiaxis.core.extensions import ExtensionManager
 from rumiaxis.core.fs_policy import FilesystemPolicy
+from rumiaxis.core.trash import TrashManager
 from rumiaxis.core.interfaces import (
     BaseHook,
     LLMClient,
@@ -734,6 +735,7 @@ class SessionManager:
                 approval_timeout_s=self.approval_timeout_s,
                 session=session,
                 on_state_change=lambda: self.hub.publish_snapshot(session),
+                workdir=self.workspace_dir,
             )
 
             # Kullanıcı düğümünü her çalışmada biz ekleriz; böylece takip mesajları
@@ -780,6 +782,7 @@ class SessionManager:
                 fs_policy = FilesystemPolicy.from_config(
                     self.workspace_dir, self.cfg.get("filesystem")
                 )
+                ui.set_context(workdir=self.workspace_dir, policy=fs_policy, tracer=tracer)
                 registry = ToolRegistry()
                 ext_mgr = ExtensionManager(ctx, registry)
                 ext_mgr.register(FsCoreExtension(policy=fs_policy))
@@ -1606,6 +1609,21 @@ class SessionManager:
         timed.sort(key=lambda pair: pair[0])
         return [header, *[entry for _, entry in timed]]
 
+    def undo_last_run(
+        self, session_id: str, run_id: str | None = None
+    ) -> dict[str, Any]:
+        session = self.get_session(session_id)
+        trash = TrashManager(self.workspace_dir)
+        summary = trash.undo_last_run(run_id=run_id)
+        session.add_note(summary.message)
+        session.add_tui_entry(
+            "Geri Alma (undo_last_run)",
+            "emerald" if summary.ok else "amber",
+            summary.message,
+        )
+        self.hub.publish_snapshot(session)
+        return summary.to_dict()
+
     def build_snapshot(self, session: WebSession) -> dict[str, Any]:
         with session.lock:
             tree = SessionTree(path=session.session_path)
@@ -1695,6 +1713,7 @@ class SessionManager:
 
         fts_rows = self._read_fts_memories(20)
         episodic_rows = self._read_episodic_memories(10)
+        undoable_runs = TrashManager(self.workspace_dir).pending_undo_runs()
 
         return {
             "session": sess_info,
@@ -1711,6 +1730,7 @@ class SessionManager:
             "budget": {"used": used_tokens, "limit": self.num_ctx},
             "pending_approval": pending_approval,
             "pending_escalation": pending_escalation,
+            "trash": {"undoable_runs": undoable_runs, "count": len(undoable_runs)},
             "tui": tui,
             "notes": notes_copy,
             "ablation": ablation_out,

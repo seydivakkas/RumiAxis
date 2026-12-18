@@ -22,7 +22,13 @@ let sessionsRefreshTimer = null;
 let healthRefreshTimer = null;
 
 const liveRunPanel = window.RumiLiveRunPanel
-  ? window.RumiLiveRunPanel.createLiveRunPanel(document.getElementById('insp-panel-live'))
+  ? window.RumiLiveRunPanel.createLiveRunPanel(
+      document.getElementById('insp-panel-live'),
+      {
+        onApprovalDecision: decision => resolveApproval(decision),
+        onUndoLastRun: () => undoLastRun(),
+      },
+    )
   : null;
 
 function updateConnectionStatus() {
@@ -450,6 +456,33 @@ function renderBanners() {
     document.getElementById('approval-risk').textContent = approval.risk || 'exec_or_external';
     document.getElementById('approval-text').textContent = approval.text || '';
     document.getElementById('approval-subtitle').textContent = approval.subtitle || '';
+    const filesEl = document.getElementById('approval-files');
+    if (filesEl) {
+      const files = Array.isArray(approval.affected_files) ? approval.affected_files : [];
+      if (files.length) {
+        filesEl.innerHTML = files
+          .map(f => `<span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-200">${esc(f)}</span>`)
+          .join('');
+        filesEl.classList.remove('hidden');
+      } else {
+        filesEl.innerHTML = '';
+        filesEl.classList.add('hidden');
+      }
+    }
+    const diffEl = document.getElementById('approval-diff');
+    if (diffEl) {
+      if (approval.diff) {
+        diffEl.textContent = approval.diff;
+        diffEl.classList.remove('hidden');
+      } else {
+        diffEl.textContent = '';
+        diffEl.classList.add('hidden');
+      }
+    }
+    const alwaysBtn = document.getElementById('btn-approve-always');
+    if (alwaysBtn) {
+      alwaysBtn.classList.toggle('hidden', approval.allow_session_bypass === false);
+    }
     appEl.classList.remove('hidden');
   } else {
     appEl.classList.add('hidden');
@@ -469,8 +502,10 @@ function applyBadge(status) {
   const badge = document.getElementById('active-session-badge');
   badge.textContent = status;
   let cls = 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
-  if (status === 'çalışıyor' || status === 'onay bekliyor') {
-    cls = 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30';
+  if (status === 'çalışıyor' || status === 'onay bekliyor' || status === 'awaiting_approval') {
+    cls = status === 'awaiting_approval'
+      ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+      : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30';
   } else if (status === 'hata' || status === 'eskalasyon') {
     cls = 'bg-rose-500/15 text-rose-300 border-rose-500/30';
   } else if (status === 'adım sınırı') {
@@ -566,6 +601,22 @@ function connectWS(sessionId) {
       } else if (msg.type === 'event' && msg.node) {
         if (liveRunPanel) {
           liveRunPanel.ingestNodeEvent(msg.node, socketSessionId);
+        }
+      } else if (msg.type === 'approval_required' && msg.data) {
+        if (uiState.snapshot) {
+          uiState.snapshot.pending_approval = msg.data;
+          renderBanners();
+        }
+        if (liveRunPanel) {
+          liveRunPanel.setPendingApproval(msg.data);
+        }
+      } else if (msg.type === 'approval_resolved') {
+        if (uiState.snapshot) {
+          uiState.snapshot.pending_approval = null;
+          renderBanners();
+        }
+        if (liveRunPanel) {
+          liveRunPanel.setPendingApproval(null);
         }
       } else if (msg.type === 'error' && msg.detail) {
         showToast(msg.detail);
@@ -888,6 +939,20 @@ async function resolveApproval(decision) {
     }
   } catch (err) {
     showToast(err.message);
+  }
+}
+
+async function undoLastRun() {
+  if (!uiState.activeSessionId) return;
+  try {
+    const res = await api(`/api/sessions/${encodeURIComponent(uiState.activeSessionId)}/undo`, {
+      method: 'POST',
+    });
+    showToast(res.message || (res.ok ? 'Son koşu geri alındı' : 'Geri alınacak kayıt yok'));
+    const snap = await api(`/api/sessions/${encodeURIComponent(uiState.activeSessionId)}`);
+    applySnapshot(snap);
+  } catch (err) {
+    showToast(err.message || 'Geri alma hatası');
   }
 }
 

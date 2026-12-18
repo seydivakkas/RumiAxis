@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Literal, Protocol
 
-RiskLevel = Literal["read_only", "workspace_write", "exec_or_external"]
+RiskLevel = Literal["read_only", "workspace_write", "destructive", "exec_or_external"]
 NodeKind = Literal["system", "user", "assistant", "tool", "audit", "branch_summary"]
 
 

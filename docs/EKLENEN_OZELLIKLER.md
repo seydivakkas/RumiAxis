@@ -182,3 +182,26 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 ### Doğrulama
 - `tests/test_commit6_fs_policy.py` eklendi (4 yeni test: `ro`/`rw` mount sınırları, path traversal + gerçek OS symlink kaçışı, `.env`/`.ssh`/tarayıcı profili/anahtarlık engeli, `path_policy_decision` telemetri + sıfır içerik/yol sızıntısı).
 - `pytest -q`: **66/66 geçti**.
+
+---
+
+## Commit 7 — `feat: add approval gate, diff preview, and soft-delete`
+
+### ELI5 Özeti
+*Benzeri:* Otomatik pilot rotayı değiştirmeden önce kokpit ekranında *"Onaylıyor musunuz?"* diye sorar ve neyin değişeceğini gösterir; bir dosyayı çöpe atarken de öğütücüye değil, tek tuşla geri alınabilen zaman damgalı geri dönüşüm kutusuna (`.agent_trash/`) koyar.
+
+### Eklenen Özellikler
+1. **3 Katmanlı Risk Ayrımı (`src/rumiaxis/core/interfaces.py`, `src/rumiaxis/extensions/fs_core.py`):**
+   - **Salt okunur (`read_only`):** Otomatik çalışır (`read_file`, `read_lines`, `search_in_file`, `list_files`, `calculator`).
+   - **Düzenleme (`workspace_write`):** Yazmadan önce mevcut dosyanın zaman damgalı yedeğini alır (`write_file`, `undo_last_run`); mevcut dosyanın %50+ satırını silen kritik üzerine yazmalarda diff önizlemeli onay kapısı tetiklenir.
+   - **Yıkıcı/Silme (`destructive` / `exec_or_external`):** İnsan onayı zorunludur (`delete_file`); `Otonom (auto)` modda ve oturum genelinde otomatik atlama (`approve_session`) ile dahi geçilemez.
+2. **Soft-Delete ve Tek Tuşla Geri Alma (`src/rumiaxis/core/trash.py`, `src/rumiaxis/core/fs_policy.py`, `src/rumiaxis/frontends/server.py`):**
+   - `TrashManager`: Kalıcı `rm`/`unlink` yerine dosyaları `.agent_trash/<run_id>/<ts>_...` klasörüne manifest kaydıyla taşır; `.agent_trash` klasörü `FilesystemPolicy` tarafından doğrudan ajan müdahalesine karşı kilitlenir ve `list_files` çıktısından gizlenir.
+   - `undo_last_run` aracı ve `POST /api/sessions/{session_id}/undo` REST ucu ile son koşunun silme, üzerine yazma ve yeni dosya oluşturma işlemleri tek adımda geri alınır.
+3. **Diff Önizlemeli `awaiting_approval` Kapısı ve Sağ Panel Onay Kartı (`web_bridge.py`, `core/loop.py`, `live-run-panel.js`, `app.js`, `index.html`):**
+   - Ajan silme veya kritik düzenleme istediğinde `awaiting_approval` durumuna geçerek duraklar; mevcut WebSocket hattından unified diff ve etkilenecek dosya listesi gönderilir (telemetri JSONL'ye ham dosya içeriği/diff yazılmaz, yalnızca `approval.requested` / `approval.resolved` üstverisi yazılır).
+   - Hem sohbet içi onay bandında hem sağ **Canlı** paneldeki Onay Kartında kullanıcı diff ve dosya listesini inceleyip **Onayla / Reddet** kararı verebilir ve **Son Koşuyu Geri Al** butonunu kullanabilir.
+
+### Doğrulama
+- `tests/test_commit7_approval_and_trash.py` eklendi (4 yeni test: yazma yedeği + soft-delete + `undo_last_run` + `.agent_trash` kilidi, `auto` modda dahi `destructive` onay zorunluluğu + kritik yazma diff önizlemesi + sıfır telemetri sızıntısı, headless modda varsayılan silme engeli, REST `/undo` + Node.js `LiveRunPanelStore` `awaiting_approval` kontrolü).
+- `pytest -q`: **70/70 geçti**.

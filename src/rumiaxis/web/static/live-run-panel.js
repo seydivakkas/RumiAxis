@@ -13,6 +13,7 @@
   function formatStatusLabel(status) {
     const map = {
       running: 'çalışıyor',
+      awaiting_approval: 'onay bekliyor',
       done: 'tamam',
       max_steps: 'adım sınırı',
       escalated: 'eskalasyon',
@@ -51,8 +52,19 @@
       this.verdicts = [];
       this.recoveryChains = [];
       this._openChain = null;
+      this.pendingApproval = null;
+      this.undoableRuns = [];
       this.items = [];
       this._seenKeys = new Set();
+    }
+
+    setPendingApproval(approval) {
+      this.pendingApproval = approval ? Object.assign({}, approval) : null;
+      if (this.pendingApproval) {
+        this.status = 'awaiting_approval';
+      } else if (this.running && this.status === 'awaiting_approval') {
+        this.status = 'çalışıyor';
+      }
     }
 
     _eventKey(rec) {
@@ -221,6 +233,37 @@
           kind: 'policy',
           tone: allowed ? 'slate' : 'rose',
           summary: `${toolName} [${action}] · ${mount} · ${allowed ? 'izin verildi' : `reddedildi (${reason})`}`,
+          details: rec,
+        });
+        return true;
+      }
+
+      if (ev === 'approval.requested') {
+        this.status = 'awaiting_approval';
+        this.items.push({
+          key,
+          seq: rec.seq,
+          step,
+          kind: 'approval',
+          tone: 'amber',
+          summary: `Onay bekleniyor · ${rec.tool || 'tool'} (${rec.risk || 'risk'})`,
+          details: rec,
+        });
+        return true;
+      }
+
+      if (ev === 'approval.resolved') {
+        if (this.running && this.status === 'awaiting_approval') {
+          this.status = 'çalışıyor';
+        }
+        const ok = !!rec.allowed;
+        this.items.push({
+          key,
+          seq: rec.seq,
+          step,
+          kind: 'approval',
+          tone: ok ? 'emerald' : 'rose',
+          summary: `Onay ${ok ? 'verildi' : 'reddedildi'} · ${rec.tool || 'tool'}`,
           details: rec,
         });
         return true;
@@ -451,12 +494,19 @@
       if (typeof snap.session.steps === 'number' && snap.session.steps > this.activeStep) {
         this.activeStep = snap.session.steps;
       }
+      this.pendingApproval = snap.pending_approval ? Object.assign({}, snap.pending_approval) : null;
+      if (this.pendingApproval) {
+        this.status = 'awaiting_approval';
+      }
+      this.undoableRuns = Array.isArray(snap.trash?.undoable_runs) ? snap.trash.undoable_runs.slice() : [];
     }
   }
 
-  function createLiveRunPanel(container) {
+  function createLiveRunPanel(container, callbacks = {}) {
     const store = new LiveRunPanelStore(null);
     let tickTimer = null;
+    const onApprovalDecision = typeof callbacks.onApprovalDecision === 'function' ? callbacks.onApprovalDecision : null;
+    const onUndoLastRun = typeof callbacks.onUndoLastRun === 'function' ? callbacks.onUndoLastRun : null;
 
     function toneClasses(tone) {
       const map = {
@@ -492,11 +542,13 @@
       if (!container) return;
       ensureTimer();
 
-      const badgeCls = store.running
-        ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
-        : store.status === 'hata' || store.status === 'eskalasyon' || store.status === 'iptal'
-          ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+      const badgeCls = store.status === 'awaiting_approval'
+        ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+        : store.running
+          ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+          : store.status === 'hata' || store.status === 'eskalasyon' || store.status === 'iptal'
+            ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
 
       const last = store.lastCall;
       const lastVerdict = store.verdicts.length ? store.verdicts[store.verdicts.length - 1] : null;
@@ -533,11 +585,45 @@
             .join('')
         : '<div class="text-[11px] text-slate-500">Görev çalıştırıldığında olaylar burada görünür.</div>';
 
+      const approval = store.pendingApproval;
+      const approvalCardHtml = approval
+        ? `
+          <div id="live-approval-card" class="rounded-xl border border-amber-500/45 bg-amber-500/10 p-2.5 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-semibold uppercase tracking-wider text-amber-300">Onay Kapısı · awaiting_approval</span>
+              <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200">${escHtml(approval.risk || 'risk')}</span>
+            </div>
+            <div class="text-[11px] font-mono text-slate-100 bg-slate-950/80 px-2 py-1 rounded border border-slate-800 break-all">${escHtml(approval.text || approval.tool || '')}</div>
+            ${Array.isArray(approval.affected_files) && approval.affected_files.length ? `
+              <div class="flex flex-wrap gap-1">
+                ${approval.affected_files.map(f => `<span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-200">${escHtml(f)}</span>`).join('')}
+              </div>
+            ` : ''}
+            ${approval.diff ? `<pre class="max-h-36 overflow-auto text-[10px] font-mono text-slate-200 bg-slate-950/90 p-2 rounded border border-slate-800 whitespace-pre-wrap">${escHtml(approval.diff)}</pre>` : ''}
+            <div class="text-[10px] text-slate-400">${escHtml(approval.subtitle || '')}</div>
+            <div class="flex items-center gap-1.5 pt-0.5">
+              <button type="button" data-live-approval="approve_once" class="flex-1 px-2 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-semibold">Onayla</button>
+              <button type="button" data-live-approval="deny" class="flex-1 px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 text-[11px] font-semibold">Reddet</button>
+            </div>
+          </div>
+        `
+        : '';
+
+      const undoBtnHtml = store.undoableRuns.length
+        ? `<button type="button" id="btn-live-undo" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-mono text-amber-300 flex items-center justify-between">
+             <span>Son Koşuyu Geri Al (.agent_trash)</span>
+             <span class="text-[10px] text-slate-400">${store.undoableRuns.length} koşu</span>
+           </button>`
+        : '';
+
       container.innerHTML = `
         <div class="flex items-center justify-between">
           <h2 class="text-xs font-semibold text-slate-200">Canlı Koşu &amp; Performans</h2>
-          <span id="live-status-badge" class="text-[10px] font-mono px-2 py-0.5 rounded-full border ${badgeCls}">${escHtml(store.status)}</span>
+          <span id="live-status-badge" class="text-[10px] font-mono px-2 py-0.5 rounded-full border ${badgeCls}">${escHtml(formatStatusLabel(store.status))}</span>
         </div>
+
+        ${approvalCardHtml}
+        ${undoBtnHtml}
 
         <div class="grid grid-cols-2 gap-2 text-[11px] font-mono">
           <div class="rounded-xl bg-slate-900/80 border border-slate-800 p-2">
@@ -594,12 +680,28 @@
           <div id="live-events-list" class="space-y-1">${timelineHtml}</div>
         </div>
       `;
+
+      if (onApprovalDecision) {
+        container.querySelectorAll('[data-live-approval]').forEach(btn => {
+          btn.addEventListener('click', () => onApprovalDecision(btn.dataset.liveApproval));
+        });
+      }
+      if (onUndoLastRun) {
+        const undoBtn = container.querySelector('#btn-live-undo');
+        if (undoBtn) {
+          undoBtn.addEventListener('click', () => onUndoLastRun());
+        }
+      }
     }
 
     return {
       store,
       reset(sessionId) {
         store.reset(sessionId);
+        render();
+      },
+      setPendingApproval(approval) {
+        store.setPendingApproval(approval);
         render();
       },
       ingestTelemetry(rec, expectedSessionId) {
