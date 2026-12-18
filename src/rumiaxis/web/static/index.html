@@ -170,6 +170,10 @@
               <span id="htn-strip-bar" class="block h-full bg-emerald-400 transition-all duration-300" style="width: 0%"></span>
             </span>
           </button>
+          <button id="btn-save-recipe-open" type="button" title="Bu oturumu tarif olarak kaydet" class="text-[11px] px-2.5 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 transition flex items-center gap-1">
+            <i data-lucide="bookmark-plus" class="w-3 h-3"></i>
+            Tarif Kaydet
+          </button>
           <button id="btn-sim-fault" type="button" class="text-[11px] px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 transition flex items-center gap-1">
             <i data-lucide="zap" class="w-3 h-3"></i>
             Hata Enjekte Et
@@ -178,6 +182,13 @@
             Sıfırla
           </button>
         </div>
+      </div>
+      <!-- Inline Save Session as Recipe Bar -->
+      <div id="save-recipe-bar" class="hidden shrink-0 px-4 py-2 border-b border-indigo-500/30 bg-indigo-950/30 flex flex-wrap items-center gap-2">
+        <span class="text-[11px] text-indigo-200 font-medium">Bu Oturumu Tarif Olarak Kaydet:</span>
+        <input id="save-recipe-name" type="text" placeholder="Tarif adı (örn. Aylık Mutabakat)" class="flex-1 min-w-[160px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-slate-100 focus:outline-none focus:border-indigo-400" />
+        <button id="btn-save-recipe-confirm" type="button" class="px-3 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-slate-950 text-xs font-semibold transition">Kaydet</button>
+        <button id="btn-save-recipe-cancel" type="button" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs">İptal</button>
       </div>
 
       <!-- Spacious Conversation Stream -->

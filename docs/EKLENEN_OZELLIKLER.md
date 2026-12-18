@@ -307,3 +307,24 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 ### Doğrulama
 - `tests/test_commit11_rich_recipes.py` eklendi (4 yeni test: eski 4 alanlı tarif uyumluluğu, parametre doğrulama/yerleştirme, 6 hazır tarifin metadata ve token yükü kontrolü, `POST /api/sessions/{id}/apply-recipe` profil/HTN bağlama).
 - `pytest -q`: **84/84 geçti** (`node --check` JS temiz).
+
+---
+
+## Commit 12 — `feat: add recipe CRUD, preflight checks, and verify hooks`
+
+### ELI5 Özeti
+*Benzeri:* İyi pişen bir yemeği tek tuşla kendi tarif defterine kaydetmek (`Tarif Kaydet`), ocağı yakmadan önce *"tüp açık mı, malzeme tezgahta var mı?"* diye kontrol etmek (`preflight`) ve yemek bitince şefin *"pişti"* sözüne güvenmek yerine termometreyle gerçekten piştiğini doğrulamak (`file_exists`, `py_compile`, `pytest`).
+
+### Eklenen Özellikler
+1. **Tarif CRUD ve "Bu Oturumu Tarif Olarak Kaydet" (`core/recipes.py`, `web/runtime.py`, `frontends/server.py`, `index.html`, `app.js`):**
+   - `save_recipe` (Türkçe karakter dostu güvenli slug, path traversal engelli `configs/recipes/<slug>.yaml`) ve `delete_recipe` eklendi.
+   - `POST /api/recipes`, `DELETE /api/recipes/{id}` ve `POST /api/sessions/{id}/save-recipe` uçları eklendi.
+   - Üst araç çubuğuna **Tarif Kaydet** satır içi formu eklendi; kullanıcı tarafından kaydedilen tarifler sol menüde tek tıkla silinebilir.
+2. **Çalışma Öncesi Preflight Kontrolü (`run_recipe_preflight`, `POST /api/recipes/{id}/preflight`):**
+   - Tarif uygulanmadan önce zorunlu parametreler, `workspace_file` dosya varlığı, izin modu ve `shell_sandbox` / Docker erişilebilirliği kontrol edilir; parametre formunda canlı olarak **hazır / uyarı / engel** rozetiyle gösterilir.
+3. **Tarif Bazlı Deterministik `verify` Kancası (`run_recipe_verifications`, `hooks/auditor.py`, `live-run-panel.js`):**
+   - `file_exists`, `py_compile` ve `pytest` kontrolleri doğrudan `AuditorHook` içine bağlandı: son alt görev tamamlandığında LLM denetçisi onay verse bile deterministik kontrol başarısızsa alt görev yeniden açılır (`silent_wrong`) ve telemetriye `recipe.verified` olayı yazılır.
+
+### Doğrulama
+- `tests/test_commit12_recipe_crud_preflight_verify.py` eklendi (3 yeni test: `POST/DELETE /api/recipes` + oturumdan tarif kaydetme + traversal engeli, dosya/Docker/sandbox preflight kontrolleri, `file_exists`/`py_compile`/`pytest` + `AuditorHook` `silent_wrong` ve `recipe.verified` telemetrisi).
+- `pytest -q`: **87/87 geçti** (`node --check` tüm JS dosyaları temiz).

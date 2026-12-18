@@ -16,7 +16,13 @@ import yaml
 from rumiaxis.core.extensions import ExtensionManager
 from rumiaxis.core.fs_policy import FilesystemPolicy
 from rumiaxis.core.profiles import get_profile
-from rumiaxis.core.recipes import find_recipe, render_recipe
+from rumiaxis.core.recipes import (
+    delete_recipe,
+    find_recipe,
+    render_recipe,
+    run_recipe_preflight,
+    save_recipe,
+)
 from rumiaxis.core.trash import TrashManager
 from rumiaxis.core.interfaces import (
     BaseHook,
@@ -887,6 +893,7 @@ class SessionManager:
                             ),
                             wm,
                             tracer=tracer,
+                            recipe_verify=list(session.recipe_verify),
                         )
                     )
                 if flags["use_recovery"]:
@@ -1639,6 +1646,73 @@ class SessionManager:
 
         timed.sort(key=lambda pair: pair[0])
         return [header, *[entry for _, entry in timed]]
+
+    def preflight_recipe(
+        self,
+        recipe_id: str,
+        params: dict[str, Any] | None = None,
+        perm: str | None = None,
+    ) -> dict[str, Any]:
+        recipe = find_recipe(self.root, recipe_id)
+        if recipe is None:
+            raise KeyError(f"Bilinmeyen tarif: {recipe_id}")
+        return run_recipe_preflight(
+            recipe,
+            workdir=self.workspace_dir,
+            params=params,
+            shell_docker_image=self.shell_docker_image,
+            allow_host_shell=self.allow_host_shell,
+            perm=perm,
+        )
+
+    def create_recipe(self, payload: dict[str, Any]) -> dict[str, Any]:
+        spec = save_recipe(self.root, payload)
+        return spec.to_dict()
+
+    def remove_recipe(self, recipe_id: str) -> bool:
+        return delete_recipe(self.root, recipe_id)
+
+    def save_session_as_recipe(
+        self,
+        session_id: str,
+        *,
+        name: str,
+        description: str = "",
+        icon: str = "bookmark",
+    ) -> dict[str, Any]:
+        session = self.get_session(session_id)
+        with session.lock:
+            prompt = (session.state.goal or "").strip()
+            if not prompt:
+                tree = SessionTree(path=session.session_path)
+                for node in reversed(tree.active_path()):
+                    if node.kind == "user":
+                        prompt = str(
+                            node.meta.get("display") or node.payload.get("content") or ""
+                        ).strip()
+                        if prompt:
+                            break
+            if not prompt:
+                raise ValueError("Tarif kaydetmek için oturumda en az bir görev istemi olmalı")
+            plan_steps = [t.description for t in session.state.plan if t.description]
+            payload: dict[str, Any] = {
+                "name": name.strip() or session.title,
+                "description": description.strip() or f"'{session.title}' oturumundan kaydedildi.",
+                "icon": icon,
+                "category": "ozel",
+                "profile": session.profile,
+                "extensions": sorted(session.active_exts),
+                "perm": session.perm,
+                "max_steps": session.max_steps_override,
+                "plan": plan_steps,
+                "verify": list(session.recipe_verify),
+                "prompt": prompt,
+                "user_created": True,
+            }
+        spec = save_recipe(self.root, payload)
+        session.add_note(f"Oturum tarif olarak kaydedildi: {spec.name} ({spec.id}.yaml)")
+        self.hub.publish_snapshot(session)
+        return spec.to_dict()
 
     def apply_recipe(
         self,

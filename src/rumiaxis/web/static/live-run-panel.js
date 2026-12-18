@@ -239,6 +239,27 @@
         return true;
       }
 
+      if (ev === 'recipe.verified') {
+        const ok = !!rec.passed;
+        const pCount = Number(rec.passed_count || 0);
+        const tCount = Number(rec.total_count || 0);
+        this.verdicts.push({
+          source: 'recipe.verify',
+          passed: ok,
+          reason: `${pCount}/${tCount} kontrol`,
+        });
+        this.items.push({
+          key,
+          seq: rec.seq,
+          step,
+          kind: 'verdict',
+          tone: ok ? 'emerald' : 'rose',
+          summary: `Tarif doğrulama · ${ok ? 'geçti' : 'başarısız'} (${pCount}/${tCount})`,
+          details: rec,
+        });
+        return true;
+      }
+
       if (ev === 'sandbox.completed') {
         const exitCode = Number(rec.exit_code ?? -1);
         const durMs = Number(rec.duration_ms || 0);

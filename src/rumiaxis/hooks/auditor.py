@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from rumiaxis.core.interfaces import BaseHook, LLMClient, RunContext, ToolCall, ToolResult
+from rumiaxis.core.recipes import run_recipe_verifications
 from rumiaxis.core.registry import ToolRegistry
 from rumiaxis.hooks.tracer import TracerHook
 from rumiaxis.memory.working import WorkingMemory
@@ -186,12 +187,41 @@ class AuditorHook(BaseHook):
         auditor: Auditor,
         wm: WorkingMemory,
         tracer: TracerHook | None = None,
+        recipe_verify: list[dict] | None = None,
     ) -> None:
         self.auditor = auditor
         self.wm = wm
         self.tracer = tracer
+        self.recipe_verify: list[dict] = list(recipe_verify or [])
+        self.last_recipe_verification: dict | None = None
         if self.auditor.tracer is None and tracer is not None:
             self.auditor.tracer = tracer
+
+    def verify_recipe(self, ctx: RunContext) -> tuple[bool, list[dict]]:
+        if not self.recipe_verify:
+            return True, []
+        passed, checks = run_recipe_verifications(ctx.workdir, self.recipe_verify)
+        passed_count = sum(1 for c in checks if c.get("passed"))
+        self.last_recipe_verification = {
+            "passed": passed,
+            "passed_count": passed_count,
+            "total_count": len(checks),
+            "checks": checks,
+        }
+        if self.tracer:
+            self.tracer.log(
+                "recipe.verified",
+                step=ctx.step,
+                passed=passed,
+                passed_count=passed_count,
+                total_count=len(checks),
+                failed_kinds=[c["kind"] for c in checks if not c.get("passed")],
+            )
+        return passed, checks
+
+    def on_run_end(self, ctx: RunContext, stopped_by: str, wall_s: float = 0.0) -> None:
+        if self.recipe_verify and stopped_by == "done" and self.last_recipe_verification is None:
+            self.verify_recipe(ctx)
 
     def after_tool(
         self, ctx: RunContext, call: ToolCall, result: ToolResult
@@ -228,4 +258,22 @@ class AuditorHook(BaseHook):
                 error_type="silent_wrong",
                 error=verdict.reason or "auditor doğrulaması başarısız",
             )
+
+        # Tüm alt görevler tamamlandıysa tarif bazlı deterministik verify kontrollerini çalıştır
+        if self.recipe_verify and self.wm.state.plan and all(
+            t.status == "done" for t in self.wm.state.plan
+        ):
+            rec_ok, checks = self.verify_recipe(ctx)
+            if not rec_ok:
+                sub.status = "open"
+                failed_msgs = "; ".join(
+                    f"{c['kind']}({c['target']}): {c['detail']}"
+                    for c in checks
+                    if not c.get("passed")
+                )
+                return ToolResult(
+                    ok=False,
+                    error_type="silent_wrong",
+                    error=f"Tarif doğrulaması başarısız: {failed_msgs}",
+                )
         return result

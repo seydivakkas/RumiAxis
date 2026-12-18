@@ -72,6 +72,34 @@ class ApplyRecipeReq(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+class CreateRecipeReq(BaseModel):
+    id: str | None = None
+    name: str
+    prompt: str
+    icon: str = "bookmark"
+    category: str = "ozel"
+    description: str = ""
+    profile: str = "full"
+    extensions: list[str] = Field(default_factory=list)
+    perm: str = "smart"
+    max_steps: int | None = None
+    risk: str | None = None
+    parameters: list[dict[str, Any]] = Field(default_factory=list)
+    plan: list[str] = Field(default_factory=list)
+    verify: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class SaveSessionRecipeReq(BaseModel):
+    name: str
+    description: str = ""
+    icon: str = "bookmark"
+
+
+class PreflightRecipeReq(BaseModel):
+    params: dict[str, Any] = Field(default_factory=dict)
+    perm: str | None = None
+
+
 def _load_recipes(root: Path) -> list[dict[str, Any]]:
     return [r.to_dict() for r in load_recipes(root)]
 
@@ -140,6 +168,35 @@ def create_app(
     @app.get("/api/recipes")
     def recipes() -> dict[str, Any]:
         return {"recipes": _load_recipes(manager.root)}
+
+    @app.post("/api/recipes")
+    def create_recipe_endpoint(req: CreateRecipeReq) -> dict[str, Any]:
+        try:
+            saved = manager.create_recipe(req.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return {"ok": True, "recipe": saved, "recipes": _load_recipes(manager.root)}
+
+    @app.delete("/api/recipes/{recipe_id}")
+    def delete_recipe_endpoint(recipe_id: str) -> dict[str, Any]:
+        try:
+            removed = manager.remove_recipe(recipe_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"Tarif bulunamadı: {recipe_id}")
+        return {"ok": True, "deleted": recipe_id, "recipes": _load_recipes(manager.root)}
+
+    @app.post("/api/recipes/{recipe_id}/preflight")
+    def preflight_recipe_endpoint(
+        recipe_id: str, req: PreflightRecipeReq
+    ) -> dict[str, Any]:
+        try:
+            return manager.preflight_recipe(recipe_id, params=req.params, perm=req.perm)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/api/extensions")
     def extensions(session_id: str | None = Query(default=None)) -> dict[str, Any]:
@@ -255,6 +312,23 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/{session_id}/save-recipe")
+    def save_session_recipe(
+        session_id: str, req: SaveSessionRecipeReq
+    ) -> dict[str, Any]:
+        try:
+            saved = manager.save_session_as_recipe(
+                session_id,
+                name=req.name,
+                description=req.description,
+                icon=req.icon,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "recipe": saved, "recipes": _load_recipes(manager.root)}
 
     @app.post("/api/sessions/{session_id}/escalations/{request_id}")
     def escalate(session_id: str, request_id: str, req: EscalationReq) -> dict[str, Any]:

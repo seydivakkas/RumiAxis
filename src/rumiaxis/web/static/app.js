@@ -152,18 +152,24 @@ function renderSidebar() {
     const rm = recipeRiskMeta(r.risk);
     const tokLabel = r.estimated_tokens ? `~${r.estimated_tokens}t` : '';
     const hasParams = Array.isArray(r.parameters) && r.parameters.length > 0;
+    const delBtn = r.user_created
+      ? `<span data-del-recipe="${esc(r.id)}" title="Tarifi sil" class="recipe-del-btn text-slate-500 hover:text-rose-400 px-1 text-xs leading-none">&times;</span>`
+      : '';
     return `
-    <button type="button" data-recipe-id="${esc(r.id)}" class="recipe-item w-full text-left px-2.5 py-2 rounded-xl border border-slate-800/70 bg-slate-900/40 hover:border-indigo-500/40 hover:bg-indigo-500/10 transition space-y-1">
-      <div class="flex items-center gap-2">
-        <i data-lucide="${esc(r.icon || 'sparkles')}" class="w-3.5 h-3.5 text-indigo-300 shrink-0"></i>
-        <span class="text-xs font-medium text-slate-200 truncate flex-1">${esc(r.name)}</span>
-        ${hasParams ? '<span class="text-[9px] font-mono text-indigo-300/90 shrink-0">⚙</span>' : ''}
-      </div>
-      <div class="flex items-center justify-between gap-1 text-[9px] font-mono">
-        <span class="px-1.5 py-0.5 rounded border ${rm.cls}">${esc(rm.label)}</span>
-        <span class="text-slate-400 truncate">${esc(r.profile || 'full')}${tokLabel ? ` · ${tokLabel}` : ''}</span>
-      </div>
-    </button>
+    <div class="recipe-row relative group">
+      <button type="button" data-recipe-id="${esc(r.id)}" class="recipe-item w-full text-left px-2.5 py-2 rounded-xl border border-slate-800/70 bg-slate-900/40 hover:border-indigo-500/40 hover:bg-indigo-500/10 transition space-y-1">
+        <div class="flex items-center gap-2">
+          <i data-lucide="${esc(r.icon || 'sparkles')}" class="w-3.5 h-3.5 text-indigo-300 shrink-0"></i>
+          <span class="text-xs font-medium text-slate-200 truncate flex-1">${esc(r.name)}</span>
+          ${hasParams ? '<span class="text-[9px] font-mono text-indigo-300/90 shrink-0">⚙</span>' : ''}
+          ${delBtn}
+        </div>
+        <div class="flex items-center justify-between gap-1 text-[9px] font-mono">
+          <span class="px-1.5 py-0.5 rounded border ${rm.cls}">${esc(rm.label)}</span>
+          <span class="text-slate-400 truncate">${esc(r.profile || 'full')}${tokLabel ? ` · ${tokLabel}` : ''}</span>
+        </div>
+      </button>
+    </div>
   `;
   }).join('');
   lucide.createIcons();
@@ -832,6 +838,7 @@ async function openRecipeParamForm(recipe) {
     </div>
     ${recipe.description ? `<p class="text-[11px] text-slate-400">${esc(recipe.description)}</p>` : ''}
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${fieldsHtml}</div>
+    <div id="recipe-preflight-box" class="text-[11px] font-mono text-slate-400">Ön kontrol yapılıyor...</div>
     <div class="flex items-center justify-end gap-2 pt-1">
       <button type="button" id="btn-recipe-apply" class="px-3 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-slate-950 text-xs font-semibold transition">
         Tarifi Uygula (Profil + HTN)
@@ -839,6 +846,37 @@ async function openRecipeParamForm(recipe) {
     </div>
   `;
   bar.classList.remove('hidden');
+
+  async function refreshPreflight() {
+    const pfBox = bar.querySelector('#recipe-preflight-box');
+    if (!pfBox) return;
+    const collected = {};
+    bar.querySelectorAll('[data-rparam]').forEach(el => {
+      collected[el.dataset.rparam] = el.value;
+    });
+    try {
+      const pf = await apiFetch(`/api/recipes/${encodeURIComponent(recipe.id)}/preflight`, {
+        method: 'POST',
+        body: JSON.stringify({ params: collected, perm: document.getElementById('perm-select')?.value || null }),
+      });
+      if (pf.ok && (!pf.warnings || !pf.warnings.length)) {
+        pfBox.className = 'text-[11px] font-mono text-emerald-300';
+        pfBox.textContent = '✓ Ön kontrol hazır';
+      } else if (pf.ok) {
+        pfBox.className = 'text-[11px] font-mono text-amber-300';
+        pfBox.textContent = `⚠ ${pf.warnings.join(' · ')}`;
+      } else {
+        pfBox.className = 'text-[11px] font-mono text-rose-300';
+        pfBox.textContent = `✗ Engel: ${pf.blockers.join(' · ')}`;
+      }
+    } catch (_) {
+      pfBox.textContent = '';
+    }
+  }
+  bar.querySelectorAll('[data-rparam]').forEach(el => {
+    el.addEventListener('change', refreshPreflight);
+  });
+  refreshPreflight();
 
   bar.querySelector('#btn-recipe-cancel').addEventListener('click', () => {
     bar.classList.add('hidden');
@@ -852,12 +890,60 @@ async function openRecipeParamForm(recipe) {
   });
 }
 
-document.getElementById('recipes-list').addEventListener('click', e => {
+document.getElementById('recipes-list').addEventListener('click', async e => {
+  const delEl = e.target.closest('.recipe-del-btn');
+  if (delEl) {
+    e.stopPropagation();
+    const rid = delEl.dataset.delRecipe;
+    try {
+      const res = await apiFetch(`/api/recipes/${encodeURIComponent(rid)}`, { method: 'DELETE' });
+      uiState.recipes = res.recipes || uiState.recipes.filter(x => x.id !== rid);
+      renderSidebar();
+      showToast(`Tarif silindi: ${rid}`);
+    } catch (err) {
+      showToast(err.message || 'Tarif silinemedi');
+    }
+    return;
+  }
   const btn = e.target.closest('.recipe-item');
   if (!btn) return;
   const r = uiState.recipes.find(x => x.id === btn.dataset.recipeId);
   if (r) {
     openRecipeParamForm(r);
+  }
+});
+
+const saveRecipeBar = document.getElementById('save-recipe-bar');
+const saveRecipeNameEl = document.getElementById('save-recipe-name');
+document.getElementById('btn-save-recipe-open')?.addEventListener('click', () => {
+  if (!saveRecipeBar) return;
+  saveRecipeBar.classList.toggle('hidden');
+  if (!saveRecipeBar.classList.contains('hidden') && saveRecipeNameEl) {
+    saveRecipeNameEl.value = uiState.snapshot?.session?.title || '';
+    saveRecipeNameEl.focus();
+  }
+});
+document.getElementById('btn-save-recipe-cancel')?.addEventListener('click', () => {
+  saveRecipeBar?.classList.add('hidden');
+});
+document.getElementById('btn-save-recipe-confirm')?.addEventListener('click', async () => {
+  if (!uiState.activeSessionId || !saveRecipeNameEl) return;
+  const name = saveRecipeNameEl.value.trim();
+  if (!name) {
+    showToast('Lütfen bir tarif adı girin');
+    return;
+  }
+  try {
+    const res = await apiFetch(
+      `/api/sessions/${encodeURIComponent(uiState.activeSessionId)}/save-recipe`,
+      { method: 'POST', body: JSON.stringify({ name }) },
+    );
+    uiState.recipes = res.recipes || uiState.recipes;
+    renderSidebar();
+    saveRecipeBar?.classList.add('hidden');
+    showToast(`Tarif kaydedildi: ${res.recipe?.name || name}`);
+  } catch (err) {
+    showToast(err.message || 'Tarif kaydedilemedi');
   }
 });
 
