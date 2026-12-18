@@ -120,6 +120,10 @@ class CreateTriggerReq(BaseModel):
     enabled: bool = True
 
 
+class SelectWorkspaceReq(BaseModel):
+    path: str
+
+
 def _load_recipes(root: Path) -> list[dict[str, Any]]:
     return [r.to_dict() for r in load_recipes(root)]
 
@@ -156,14 +160,29 @@ def create_app(
             ollama_ok = r.status_code == 200
         except Exception:
             ollama_ok = False
-        ws_rel = manager.cfg.get("web", {}).get("workspace_dir", "workspace")
         return {
             "ollama": ollama_ok,
             "uvx": shutil.which("uvx") is not None,
             "model": manager.default_model,
-            "workspace": f"./{ws_rel}",
+            "workspace": manager.workspace_display_label(),
+            "workspace_path": str(manager.workspace_dir),
             "vram_label": manager.vram_label,
         }
+
+    @app.get("/api/workspace")
+    def get_workspace() -> dict[str, Any]:
+        return manager.get_workspace_info()
+
+    @app.post("/api/workspace/select")
+    def select_workspace(req: SelectWorkspaceReq) -> dict[str, Any]:
+        try:
+            return {"ok": True, **manager.select_workspace(req.path)}
+        except BusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/models")
     def models() -> dict[str, Any]:

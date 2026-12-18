@@ -1,0 +1,5 @@
+SATIŞ VE İADE MUTABAKAT KURALLARI
+1. Brüt satış: sales.csv içindeki tüm siparişlerin toplamıdır.
+2. Onaylı iadeler: yalnızca status=approved satırları düşülür (rejected/pending düşülmez).
+3. VIP kredisi: tier=VIP müşterilerin her onaylı iadesinde ek 50 TL düşülür.
+4. Net Gelir = Brüt Satış - Onaylı İadeler - VIP Kredisi.

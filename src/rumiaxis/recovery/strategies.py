@@ -29,6 +29,9 @@ def decide(err: ErrorType, attempts: int, replans: int, policy: Policy) -> Actio
             return Action.RETRY_SAME
         return Action.REPLAN if replans < policy.max_replans else Action.ESCALATE
 
+    if err == ErrorType.POLICY_DENIED:
+        return Action.REPLAN if replans < policy.max_replans else Action.ESCALATE
+
     if err in (ErrorType.SCHEMA, ErrorType.UNKNOWN_TOOL):
         if attempts < policy.max_schema_retries:
             return Action.RETRY_WITH_HINT

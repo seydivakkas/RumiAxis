@@ -45,7 +45,11 @@ from rumiaxis.core.session import SessionTree
 from rumiaxis.extensions.fs_core import FsCoreExtension
 from rumiaxis.extensions.mcp_bridge import McpBridgeExtension
 from rumiaxis.extensions.memory_fts import MemoryExtension
-from rumiaxis.extensions.shell_sandbox import ShellSandboxExtension
+from rumiaxis.extensions.shell_sandbox import (
+    DEFAULT_DOCKER_IMAGE,
+    ShellSandboxExtension,
+    resolve_docker_image,
+)
 from rumiaxis.hooks.auditor import Auditor, AuditorHook
 from rumiaxis.hooks.budget_guard import BudgetGuardHook
 from rumiaxis.hooks.checkpoint import CheckpointHook
@@ -416,6 +420,7 @@ class SessionManager:
         self.state_dir = (self.root / web_cfg.get("state_dir", "experiments/results/web")).resolve()
         self.sessions_dir = self.state_dir / "sessions"
         self.index_path = self.state_dir / "sessions.json"
+        self.workspace_state_path = self.state_dir / "workspace.json"
         self.db_path = (
             self.root / storage_cfg.get("db_path", "experiments/results/rumiaxis.db")
         ).resolve()
@@ -427,13 +432,20 @@ class SessionManager:
         self.run_pytest_on_write = bool(web_cfg.get("run_pytest_on_write", False))
         self.allow_host_shell = bool(web_cfg.get("allow_host_shell", False))
         raw_docker = web_cfg.get("shell_docker_image")
-        self.shell_docker_image = str(raw_docker) if raw_docker else None
+        sbx_default_img = str(
+            (self.cfg.get("sandbox") or {}).get("default_docker_image") or DEFAULT_DOCKER_IMAGE
+        )
+        self.shell_docker_image = resolve_docker_image(
+            str(raw_docker) if raw_docker is not None else None,
+            default_image=sbx_default_img,
+        )
         self.mcp_configs: list[dict[str, Any]] = list(self.cfg.get("mcp_servers") or [])
 
         self.workspace_dir.mkdir(parents=True, exist_ok=True)
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
         self.traces_dir.mkdir(parents=True, exist_ok=True)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._load_saved_workspace()
 
         # SQLite tablolarını başlangıçta garanti et ve bağlantıları hemen kapat.
         CheckpointStore(self.db_path).close()
@@ -749,6 +761,171 @@ class SessionManager:
             return None
         return full
 
+    def _load_saved_workspace(self) -> None:
+        if not self.workspace_state_path.exists():
+            return
+        try:
+            data = json.loads(self.workspace_state_path.read_text(encoding="utf-8"))
+            saved_path = str(data.get("path") or "").strip()
+            if saved_path:
+                cand = self._validate_workspace_candidate(saved_path, allow_create=False)
+                self.workspace_dir = cand
+        except Exception:
+            pass
+
+    def workspace_display_label(self) -> str:
+        cur = self.workspace_dir.resolve()
+        root = self.root.resolve()
+        try:
+            rel = cur.relative_to(root).as_posix()
+            return f"./{rel}" if rel and rel != "." else "."
+        except ValueError:
+            pass
+        home = Path.home().resolve()
+        try:
+            rel_home = cur.relative_to(home).as_posix()
+            return f"~/{rel_home}" if rel_home else "~"
+        except ValueError:
+            return str(cur)
+
+    def _validate_workspace_candidate(
+        self, raw_path: str, *, allow_create: bool = True
+    ) -> Path:
+        cleaned = (raw_path or "").strip()
+        if not cleaned:
+            raise ValueError("Workspace klasör yolu boş olamaz")
+
+        norm_parts = [p for p in cleaned.replace("\\", "/").split("/") if p]
+        if ".." in norm_parts:
+            raise PermissionError("Path traversal ('..') içeren workspace yolu reddedildi.")
+
+        p = Path(cleaned).expanduser()
+        if not p.is_absolute():
+            candidate = (self.root / p).resolve()
+            if self.root.resolve() not in candidate.parents and candidate != self.root.resolve():
+                raise PermissionError("Göreli workspace yolu proje kökü dışına çıkamaz.")
+        else:
+            candidate = p.resolve()
+
+        # Kök dizin (C:\, /) veya sistem dizinleri engellenir
+        if candidate == candidate.parent:
+            raise PermissionError("Sistem kök dizini workspace olarak seçilemez.")
+        blocked_sys = {
+            "windows",
+            "system32",
+            "syswow64",
+            "program files",
+            "program files (x86)",
+            "programdata",
+            "etc",
+            "usr",
+            "bin",
+            "sbin",
+            "proc",
+            "sys",
+            "dev",
+            "boot",
+        }
+        lower_parts = [part.lower() for part in candidate.parts]
+        for seg in lower_parts[1:3]:
+            if seg in blocked_sys:
+                raise PermissionError(f"Sistem dizini workspace olarak seçilemez: {seg}")
+
+        # Hassas dizin / tarayıcı profili / gizli anahtar koruması
+        probe_policy = FilesystemPolicy.from_config(self.root, self.cfg.get("filesystem"))
+        sens = probe_policy.is_sensitive_path(cleaned, candidate)
+        if sens is not None:
+            raise PermissionError(f"Hassas dizin workspace olarak seçilemez ({sens}).")
+
+        if not candidate.exists():
+            creatable = {
+                (self.root / "workspace").resolve(),
+                (self.root / "demo_workspace").resolve(),
+            }
+            if allow_create and candidate in creatable:
+                candidate.mkdir(parents=True, exist_ok=True)
+            else:
+                raise ValueError(f"Seçilen klasör mevcut değil: {cleaned}")
+        if not candidate.is_dir():
+            raise ValueError(f"Seçilen yol bir klasör değil: {cleaned}")
+        return candidate
+
+    def get_workspace_info(self) -> dict[str, Any]:
+        presets: list[dict[str, str]] = []
+        seen: set[str] = set()
+
+        def _add_preset(label: str, path: Path, kind: str) -> None:
+            key = str(path.resolve()).lower()
+            if key in seen:
+                return
+            seen.add(key)
+            presets.append({"label": label, "path": str(path.resolve()), "kind": kind})
+
+        _add_preset("./workspace", self.root / "workspace", "local")
+        demo_dir = self.root / "demo_workspace"
+        if demo_dir.is_dir():
+            _add_preset("./demo_workspace", demo_dir, "demo")
+
+        desktop = Path.home() / "Desktop"
+        if desktop.is_dir():
+            probe_policy = FilesystemPolicy.from_config(self.root, self.cfg.get("filesystem"))
+            added = 0
+            try:
+                for sub in sorted(desktop.iterdir(), key=lambda x: x.name.lower()):
+                    if added >= 8:
+                        break
+                    if not sub.is_dir() or sub.name.startswith("."):
+                        continue
+                    if probe_policy.is_sensitive_path(sub.name, sub) is not None:
+                        continue
+                    _add_preset(f"~/Desktop/{sub.name}", sub, "desktop")
+                    added += 1
+            except OSError:
+                pass
+
+        with self._lock:
+            is_busy = any(s.running for s in self._sessions.values())
+
+        fs_cfg = self.cfg.get("filesystem") or {}
+        return {
+            "path": str(self.workspace_dir.resolve()),
+            "label": self.workspace_display_label(),
+            "presets": presets,
+            "files_count": len(self.list_workspace_files()),
+            "is_busy": is_busy,
+            "docker_image": self.shell_docker_image,
+            "mounts": [
+                {"name": m.get("name"), "path": m.get("path"), "mode": m.get("mode", "ro")}
+                for m in (fs_cfg.get("mounts") or [])
+                if isinstance(m, dict)
+            ],
+        }
+
+    def select_workspace(self, raw_path: str) -> dict[str, Any]:
+        with self._lock:
+            if any(s.running for s in self._sessions.values()):
+                raise BusyError("Aktif bir görev çalışırken workspace değiştirilemez.")
+        target = self._validate_workspace_candidate(raw_path, allow_create=True)
+        with self._lock:
+            self.workspace_dir = target
+            self._ext_catalog_meta = self._compute_ext_catalog_meta()
+            self.triggers = TriggerManager(
+                root=self.root,
+                state_dir=self.state_dir,
+                workspace_dir=self.workspace_dir,
+                policy=FilesystemPolicy.from_config(
+                    self.workspace_dir, self.cfg.get("filesystem")
+                ),
+            )
+        self.workspace_state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.workspace_state_path.write_text(
+            json.dumps({"path": str(target)}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        info = self.get_workspace_info()
+        info["files"] = self.list_workspace_files()
+        return info
+
     def list_workspace_files(self, limit: int = 300) -> list[str]:
         base = self.workspace_dir.resolve()
         base.mkdir(parents=True, exist_ok=True)
@@ -982,7 +1159,7 @@ class SessionManager:
                 ro_names = set(
                     self.cfg.get("auditor", {}).get(
                         "readonly_tools",
-                        ["read_file", "read_lines", "search_in_file", "list_files", "calculator"],
+                        ["read_file", "read_lines", "search_in_file", "list_files", "list_dir", "search_files", "calculator"],
                     )
                 )
                 ro_reg = registry.subset(ro_names)
@@ -1258,7 +1435,7 @@ class SessionManager:
                 ro_names = set(
                     self.cfg.get("auditor", {}).get(
                         "readonly_tools",
-                        ["read_file", "read_lines", "search_in_file", "list_files", "calculator"],
+                        ["read_file", "read_lines", "search_in_file", "list_files", "list_dir", "search_files", "calculator"],
                     )
                 )
                 ro_reg = reg.subset(ro_names)

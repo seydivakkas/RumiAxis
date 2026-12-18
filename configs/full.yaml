@@ -60,10 +60,11 @@ web:
   vram_label: 8 GB VRAM
   run_pytest_on_write: false
   allow_host_shell: false
-  shell_docker_image: null
+  shell_docker_image: auto
 
 sandbox:
-  # Docker tabanlı tek kullanımlık konteyner kotası (web.shell_docker_image ayarlandığında aktif)
+  # Docker tabanlı tek kullanımlık konteyner kotası (shell_docker_image: auto -> Docker açıksa varsayılan imaj)
+  default_docker_image: "python:3.12-slim"
   timeout_s: 20
   cpus: "1.0"
   memory: "256m"

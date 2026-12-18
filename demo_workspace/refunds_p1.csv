@@ -1,0 +1,4 @@
+order_id,refund_tl,status,reason
+ORD-101,200,approved,hasarli_urun
+ORD-103,150,rejected,sure_doldu
+ORD-102,500,approved,yanlis_beden

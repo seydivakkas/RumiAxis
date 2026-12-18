@@ -8,7 +8,7 @@ from rumiaxis.core.registry import ToolRegistry
 from rumiaxis.core.session import SessionTree
 from rumiaxis.hooks.tracer import TracerHook
 from rumiaxis.memory.working import WorkingMemory
-from rumiaxis.recovery.classifier import classify_tool_result
+from rumiaxis.recovery.classifier import ErrorType, classify_tool_result
 from rumiaxis.recovery.strategies import Action, Policy, decide
 
 
@@ -53,10 +53,27 @@ class RecoveryHook(BaseHook):
             if self.session is not None and self.session.head_id is not None:
                 self.last_clean_node_id = self.session.head_id
             return result
-        if result.error_type == "permission_denied":
+        if result.error_type in ("permission_denied", "policy_denied"):
             return result
 
         err = classify_tool_result(result)
+        if err == ErrorType.POLICY_DENIED:
+            if self.tracer:
+                self.tracer.log(
+                    "recovery",
+                    step=ctx.step,
+                    tool=call.name,
+                    error_type=err.value,
+                    action="policy_pass_through",
+                    attempt=0,
+                    replans=self.replans,
+                )
+            return ToolResult(
+                ok=False,
+                error_type="policy_denied",
+                error=result.error,
+                latency_s=result.latency_s,
+            )
         key = (call.name, err.value)
         action = decide(err, self.attempts[key], self.replans, self.policy)
         self.attempts[key] += 1
@@ -84,10 +101,17 @@ class RecoveryHook(BaseHook):
             return retried
 
         if action == Action.RETRY_WITH_HINT:
+            if err in (ErrorType.SCHEMA, ErrorType.UNKNOWN_TOOL):
+                msg = f"{result.error}. {self._hint_for(call.name)} Düzelterek tekrar dene."
+            else:
+                msg = (
+                    f"{result.error}. Argümanları, dosya yolunu veya koşulu kontrol edip "
+                    "farklı bir adımla devam et."
+                )
             return ToolResult(
                 ok=False,
                 error_type=err.value,
-                error=f"{result.error}. {self._hint_for(call.name)} Düzelterek tekrar dene.",
+                error=msg,
                 latency_s=result.latency_s,
             )
 

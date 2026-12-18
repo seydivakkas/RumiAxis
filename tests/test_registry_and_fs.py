@@ -26,7 +26,7 @@ def test_workspace_isolation_blocks_traversal(tmp_path: Path):
     reg = _make_reg(tmp_path)
     res = reg.call("read_file", {"path": "../../etc/passwd"})
     assert not res.ok
-    assert res.error_type == "tool_runtime_error"
+    assert res.error_type == "policy_denied"
     assert "PermissionError" in res.error
 
 

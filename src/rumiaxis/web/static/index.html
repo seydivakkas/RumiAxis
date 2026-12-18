@@ -94,8 +94,34 @@
         </button>
       </nav>
 
-      <!-- Right Controls: Live Status + 8K Meter + Inspector Toggle -->
+      <!-- Right Controls: Workspace Picker + Live Status + 8K Meter + Inspector Toggle -->
       <div class="flex items-center gap-2">
+        <div id="workspace-picker-wrap" class="relative">
+          <button id="btn-workspace-picker" type="button" title="Aktif workspace klasörünü değiştir" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-[11px] font-mono text-slate-200 transition max-w-[190px]">
+            <i data-lucide="folder-open" class="w-3.5 h-3.5 text-cyan-400 shrink-0"></i>
+            <span id="header-workspace-label" class="truncate">./workspace</span>
+            <i data-lucide="chevron-down" class="w-3 h-3 text-slate-400 shrink-0"></i>
+          </button>
+          <div id="workspace-popover" class="hidden absolute right-0 top-full mt-1.5 w-80 rounded-2xl panel-glass p-3 shadow-2xl z-50 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-semibold text-white">Aktif Workspace Seç</span>
+              <span id="workspace-files-badge" class="text-[10px] font-mono text-cyan-300">0 dosya</span>
+            </div>
+            <div id="workspace-full-path" class="text-[10px] font-mono text-slate-400 break-all bg-slate-950/70 px-2 py-1 rounded-lg border border-slate-800">./workspace</div>
+            <div class="space-y-1">
+              <div class="text-[10px] uppercase tracking-wider text-slate-500">Hızlı Klasörler</div>
+              <div id="workspace-presets-list" class="max-h-36 overflow-y-auto space-y-1"></div>
+            </div>
+            <div class="space-y-1.5 pt-1 border-t border-slate-800/80">
+              <label class="text-[10px] uppercase tracking-wider text-slate-500 block">Özel Klasör Yolu</label>
+              <div class="flex items-center gap-1.5">
+                <input id="workspace-path-input" type="text" placeholder="örn. ./demo_workspace veya ~/Desktop/proje" class="flex-1 min-w-0 bg-slate-950 border border-slate-700 focus:border-cyan-500/50 focus:outline-none rounded-lg px-2 py-1 text-[11px] font-mono text-slate-100" />
+                <button id="btn-workspace-apply" type="button" class="px-2.5 py-1 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-[11px] font-semibold transition shrink-0">Geç</button>
+              </div>
+              <div id="workspace-picker-msg" class="text-[10px] font-mono text-rose-300 hidden"></div>
+            </div>
+          </div>
+        </div>
         <div id="ws-status-pill" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-[11px] font-medium text-emerald-300">
           <span id="ws-status-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
           <span id="ws-status-text">Bağlı</span>

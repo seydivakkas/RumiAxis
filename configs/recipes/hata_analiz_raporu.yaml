@@ -14,7 +14,7 @@ parameters:
   - name: csv_file
     label: CSV dosyası
     type: workspace_file
-    default: experiments/results/pilot.csv
+    default: pilot_sample.csv
 plan:
   - "{{csv_file}} başlığını ve satır sayısını read_lines ile incele"
   - "Başarısız koşuları search_in_file ile süz"

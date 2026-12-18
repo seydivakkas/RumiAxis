@@ -109,6 +109,13 @@ class ToolRegistry:
                 error=str(exc),
                 latency_s=time.perf_counter() - t0,
             )
+        except PermissionError as exc:
+            return ToolResult(
+                ok=False,
+                error_type="policy_denied",
+                error=f"PermissionError: {exc}",
+                latency_s=time.perf_counter() - t0,
+            )
         except Exception as exc:
             return ToolResult(
                 ok=False,

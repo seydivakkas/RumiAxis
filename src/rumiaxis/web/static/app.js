@@ -1118,12 +1118,22 @@ async function openRecipeParamForm(recipe) {
   const fieldsHtml = params.map(p => {
     const defVal = p.default || '';
     if (p.type === 'workspace_file') {
-      const opts = Array.from(new Set([...(defVal ? [defVal] : []), ...wsFiles]));
+      const defExists = defVal && wsFiles.includes(defVal);
+      let selectedVal = defVal;
+      if (!defExists && wsFiles.length) {
+        const ext = defVal.includes('.') ? defVal.slice(defVal.lastIndexOf('.')).toLowerCase() : '';
+        const sameExt = ext ? wsFiles.find(f => f.toLowerCase().endsWith(ext)) : null;
+        selectedVal = sameExt || wsFiles[0];
+      }
+      const opts = Array.from(new Set([...wsFiles, ...(defVal && !defExists ? [defVal] : [])]));
       return `
         <label class="flex flex-col gap-0.5 text-[11px]">
           <span class="text-slate-400 font-medium">${esc(p.label || p.name)}</span>
           <select data-rparam="${esc(p.name)}" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono text-cyan-200 focus:outline-none focus:border-indigo-400">
-            ${opts.map(f => `<option value="${esc(f)}" ${f === defVal ? 'selected' : ''}>${esc(f)}</option>`).join('')}
+            ${opts.map(f => {
+              const missingTag = !wsFiles.includes(f) ? ' (mevcut değil)' : '';
+              return `<option value="${esc(f)}" ${f === selectedVal ? 'selected' : ''}>${esc(f)}${missingTag}</option>`;
+            }).join('')}
           </select>
         </label>
       `;
@@ -1369,6 +1379,117 @@ document.getElementById('node-inspector').addEventListener('click', async e => {
     showToast(`Dallanıldı: ${btn.dataset.nodeId}`);
   } catch (err) {
     showToast(err.message);
+  }
+});
+
+// Workspace Picker (Top Bar)
+const workspacePopover = document.getElementById('workspace-popover');
+const workspacePresetsList = document.getElementById('workspace-presets-list');
+const workspacePathInput = document.getElementById('workspace-path-input');
+const workspacePickerMsg = document.getElementById('workspace-picker-msg');
+
+function renderWorkspaceInfo(info) {
+  if (!info) return;
+  const label = info.label || './workspace';
+  const hdr = document.getElementById('header-workspace-label');
+  if (hdr) hdr.textContent = label;
+  const side = document.getElementById('workspace-label');
+  if (side) side.textContent = `Workspace: ${label}`;
+  const fullEl = document.getElementById('workspace-full-path');
+  if (fullEl) fullEl.textContent = info.path || label;
+  const badge = document.getElementById('workspace-files-badge');
+  if (badge) badge.textContent = `${info.files_count ?? 0} dosya`;
+  if (workspacePathInput) workspacePathInput.value = label;
+
+  if (workspacePresetsList) {
+    const presets = info.presets || [];
+    workspacePresetsList.innerHTML = presets.map(p => {
+      const isCurrent = (info.path || '').toLowerCase() === (p.path || '').toLowerCase();
+      return `
+        <button type="button" data-ws-path="${esc(p.path)}" class="ws-preset-item w-full text-left px-2 py-1.5 rounded-lg border text-[11px] font-mono flex items-center justify-between gap-2 transition ${
+          isCurrent
+            ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+            : 'border-slate-800/80 bg-slate-900/60 text-slate-300 hover:border-cyan-500/35 hover:text-white'
+        }">
+          <span class="truncate">${esc(p.label)}</span>
+          <span class="text-[9px] uppercase text-slate-500 shrink-0">${esc(p.kind || '')}</span>
+        </button>
+      `;
+    }).join('');
+  }
+}
+
+async function loadWorkspaceInfo() {
+  try {
+    const info = await apiFetch('/api/workspace');
+    renderWorkspaceInfo(info);
+  } catch (_) {}
+}
+
+async function selectWorkspacePath(targetPath) {
+  const clean = (targetPath || '').trim();
+  if (!clean) return;
+  if (workspacePickerMsg) {
+    workspacePickerMsg.classList.add('hidden');
+    workspacePickerMsg.textContent = '';
+  }
+  try {
+    const res = await apiFetch('/api/workspace/select', {
+      method: 'POST',
+      body: JSON.stringify({ path: clean }),
+    });
+    renderWorkspaceInfo(res);
+    uiState.attachedFiles = [];
+    renderAttachedChips();
+    document.getElementById('recipe-param-bar')?.classList.add('hidden');
+    workspacePopover?.classList.add('hidden');
+    if (uiState.activeView === 'blueprint') {
+      loadExperimentsSummary();
+    }
+    showToast(`Workspace değiştirildi: ${res.label} (${res.files_count ?? 0} dosya)`);
+  } catch (err) {
+    if (workspacePickerMsg) {
+      workspacePickerMsg.textContent = err.message || 'Workspace değiştirilemedi';
+      workspacePickerMsg.classList.remove('hidden');
+    } else {
+      showToast(err.message || 'Workspace değiştirilemedi');
+    }
+  }
+}
+
+document.getElementById('btn-workspace-picker')?.addEventListener('click', async e => {
+  e.stopPropagation();
+  const willOpen = workspacePopover?.classList.contains('hidden');
+  if (willOpen) {
+    await loadWorkspaceInfo();
+  }
+  workspacePopover?.classList.toggle('hidden');
+});
+
+workspacePresetsList?.addEventListener('click', e => {
+  const btn = e.target.closest('.ws-preset-item');
+  if (!btn) return;
+  selectWorkspacePath(btn.dataset.wsPath);
+});
+
+document.getElementById('btn-workspace-apply')?.addEventListener('click', () => {
+  selectWorkspacePath(workspacePathInput?.value || '');
+});
+
+workspacePathInput?.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    selectWorkspacePath(workspacePathInput.value);
+  }
+});
+
+document.addEventListener('click', e => {
+  if (
+    workspacePopover &&
+    !workspacePopover.classList.contains('hidden') &&
+    !e.target.closest('#workspace-picker-wrap')
+  ) {
+    workspacePopover.classList.add('hidden');
   }
 });
 
@@ -1688,6 +1809,9 @@ async function init() {
     updateConnectionStatus();
     document.getElementById('vram-label').textContent = health.vram_label || '8 GB VRAM';
     document.getElementById('workspace-label').textContent = `Workspace: ${health.workspace || './workspace'}`;
+    const hdrWs = document.getElementById('header-workspace-label');
+    if (hdrWs) hdrWs.textContent = health.workspace || './workspace';
+    loadWorkspaceInfo();
 
     const modelSel = document.getElementById('model-select');
     const models = modelsData.models || [];

@@ -1,0 +1,3 @@
+order_id,refund_tl,status,reason
+ORD-104,300,pending,incelemede
+ORD-106,400,approved,gec_teslimat

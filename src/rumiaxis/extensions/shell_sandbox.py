@@ -6,10 +6,46 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from rumiaxis.core.fs_policy import FilesystemPolicy, MountSpec
 from rumiaxis.core.interfaces import Hook, RunContext, ToolSpec
+
+DEFAULT_DOCKER_IMAGE = "python:3.12-slim"
+
+
+def is_docker_available() -> bool:
+    """Docker CLI ve daemon erişilebilir mi kontrol eder."""
+    if shutil.which("docker") is None:
+        return False
+    try:
+        proc = subprocess.run(
+            ["docker", "info", "--format", "{{.ServerVersion}}"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def resolve_docker_image(
+    configured: str | None,
+    *,
+    default_image: str = DEFAULT_DOCKER_IMAGE,
+    docker_available_fn: Callable[[], bool] | None = None,
+) -> str | None:
+    """'auto' verildiğinde Docker kurulu ve çalışıyorsa varsayılan imajı döndürür."""
+    if configured is None:
+        return None
+    clean = str(configured).strip()
+    if not clean or clean.lower() in ("none", "null", "off", "false"):
+        return None
+    if clean.lower() == "auto":
+        check = docker_available_fn or is_docker_available
+        return default_image if check() else None
+    return clean
 
 _DENY_PATTERNS = (
     "rm -rf /",
@@ -330,10 +366,12 @@ class ShellSandboxExtension:
             return self._run_cmd(workdir, command, ctx=ctx)
 
         desc = (
-            f"İzole Docker ({self.docker_image}) sandbox içinde kabuk komutu çalıştır "
-            f"(--network=none, --read-only, {self.cpus} CPU, {self.memory} RAM)."
+            f"İzole Docker ({self.docker_image}) sandbox içinde test/derleme komutu çalıştır "
+            f"(aktif workspace /workspace olarak bağlıdır, --network=none, --read-only, {self.cpus} CPU, {self.memory} RAM). "
+            "Klasör/dosya keşfi (ls/dir/find/grep) için kullanma; list_dir veya search_files kullan."
             if self.docker_image
-            else "Workspace içinde host execution kabuk komutu çalıştır (sandbox değil; allow_host_exec gerektirir)."
+            else "Workspace içinde host execution komutu çalıştır (sandbox değil; allow_host_exec gerektirir). "
+            "Klasör/dosya keşfi için kullanma; list_dir veya search_files kullan."
         )
         return [
             ToolSpec(
@@ -360,10 +398,11 @@ class ShellSandboxExtension:
         if self.docker_image:
             return (
                 f"run_shell her çağrıda tek kullanımlık Docker ({self.docker_image}) "
-                f"konteynerinde --network=none, --read-only kök, {self.cpus} CPU, "
-                f"{self.memory} RAM ve {self.timeout_s}s zaman aşımıyla çalışır."
+                f"konteynerinde aktif workspace /workspace olarak bağlı, --network=none, "
+                f"--read-only kök, {self.cpus} CPU, {self.memory} RAM ve {self.timeout_s}s zaman aşımıyla çalışır. "
+                "Klasör keşfi için shell değil list_dir/search_files kullan."
             )
         return (
-            "run_shell host execution modundadır (sandbox değildir, varsayılan kapalıdır); "
-            "yalnızca açık izin verildiğinde workspace içinde zaman aşımı sınırlı çalışır."
+            "run_shell host execution modundadır (sandbox değildir, varsayılan kapalıdır). "
+            "Klasör keşfi için shell değil list_dir/search_files kullan."
         )

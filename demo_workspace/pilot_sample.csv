@@ -1,0 +1,6 @@
+run_id,condition,fault,task,success,status,steps,faults_injected,recovery_events,audit_rejects
+baseline__none__sum_3,baseline,none,sum_3,1,done,4,0,0,0
+baseline__transient__sum_3,baseline,transient,sum_3,0,max_steps,12,1,0,0
+stateful__transient__sum_3,stateful,transient,sum_3,0,escalated,9,1,0,0
+full__transient__sum_3,full,transient,sum_3,1,done,6,1,1,0
+full__silent_drop__report_3,full,silent_drop,report_3,1,done,8,1,1,1

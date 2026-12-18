@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import fnmatch
 import operator
 from pathlib import Path
 from typing import Any
@@ -219,6 +220,128 @@ class FsCoreExtension:
                 results.append(f"{mount_prefix}{rel_str}" if mount_prefix else rel_str)
             return sorted(results)
 
+        def list_dir(path: str = "", max_depth: int = 2) -> list[dict[str, Any]]:
+            req = (path or "").strip()
+            depth_limit = max(1, min(5, int(max_depth)))
+            target_dir = policy.authorize(
+                req or ".", action="list", tool="list_dir", ctx=ctx
+            )
+            if not target_dir.exists() or not target_dir.is_dir():
+                return []
+            decision = policy.evaluate(req or ".", action="list")
+            mount_prefix = (
+                f"@{decision.mount}/"
+                if decision.mount and decision.mount not in ("workspace", "outside")
+                else ""
+            )
+            entries: list[dict[str, Any]] = []
+
+            def _walk(cur: Path, depth: int) -> None:
+                if depth > depth_limit or len(entries) >= 200:
+                    return
+                try:
+                    children = sorted(cur.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
+                except OSError:
+                    return
+                for p in children:
+                    if len(entries) >= 200:
+                        break
+                    if p.name == TRASH_DIR_NAME or p.name == "__pycache__":
+                        continue
+                    if p.is_symlink():
+                        try:
+                            if not policy._is_within(p.resolve(strict=False), target_dir):
+                                continue
+                        except OSError:
+                            continue
+                    rel_str = p.relative_to(target_dir).as_posix()
+                    if policy.is_sensitive_path(rel_str, p) is not None:
+                        continue
+                    disp = f"{mount_prefix}{rel_str}" if mount_prefix else rel_str
+                    if p.is_dir():
+                        entries.append({"path": disp, "type": "dir"})
+                        if depth < depth_limit:
+                            _walk(p, depth + 1)
+                    elif p.is_file():
+                        size = 0
+                        try:
+                            size = int(p.stat().st_size)
+                        except OSError:
+                            pass
+                        entries.append({"path": disp, "type": "file", "size": size})
+
+            _walk(target_dir, 1)
+            return entries
+
+        def search_files(
+            query: str,
+            path: str = "",
+            glob: str = "*",
+            max_results: int = 40,
+        ) -> list[dict[str, Any]]:
+            q = (query or "").strip()
+            if not q:
+                raise ValueError("Arama sorgusu (query) boş olamaz")
+            q_low = q.lower()
+            pat = (glob or "*").strip() or "*"
+            limit = max(1, min(100, int(max_results)))
+            req = (path or "").strip()
+            target_dir = policy.authorize(
+                req or ".", action="list", tool="search_files", ctx=ctx
+            )
+            if not target_dir.exists() or not target_dir.is_dir():
+                return []
+            decision = policy.evaluate(req or ".", action="list")
+            mount_prefix = (
+                f"@{decision.mount}/"
+                if decision.mount and decision.mount not in ("workspace", "outside")
+                else ""
+            )
+            hits: list[dict[str, Any]] = []
+            for p in sorted(target_dir.rglob("*")):
+                if len(hits) >= limit:
+                    break
+                if not p.is_file():
+                    continue
+                if p.is_symlink():
+                    try:
+                        if not policy._is_within(p.resolve(strict=False), target_dir):
+                            continue
+                    except OSError:
+                        continue
+                rel_parts = p.relative_to(target_dir).parts
+                if any(part in (TRASH_DIR_NAME, "__pycache__") for part in rel_parts):
+                    continue
+                rel_str = p.relative_to(target_dir).as_posix()
+                if policy.is_sensitive_path(rel_str, p) is not None:
+                    continue
+                if pat != "*" and not (fnmatch.fnmatch(p.name, pat) or fnmatch.fnmatch(rel_str, pat)):
+                    continue
+                disp = f"{mount_prefix}{rel_str}" if mount_prefix else rel_str
+                if q_low in rel_str.lower():
+                    hits.append({"path": disp, "match": "filename"})
+                    if len(hits) >= limit:
+                        break
+                try:
+                    if p.stat().st_size > 262_144:
+                        continue
+                    text = p.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError):
+                    continue
+                for lineno, line in enumerate(text.splitlines(), start=1):
+                    if q_low in line.lower():
+                        hits.append(
+                            {
+                                "path": disp,
+                                "match": "content",
+                                "line": lineno,
+                                "snippet": line.strip()[:140],
+                            }
+                        )
+                        if len(hits) >= limit:
+                            break
+            return hits
+
         def calculator(expression: str) -> str:
             val = _safe_eval_expr(expression)
             if isinstance(val, float) and val.is_integer():
@@ -228,7 +351,7 @@ class FsCoreExtension:
         return [
             ToolSpec(
                 name="read_file",
-                description="İzinli bir kökteki dosyayı oku (büyük dosyalarda read_lines/search_in_file tercih et).",
+                description="Dosya oku (büyük dosyalarda read_lines kullan).",
                 parameters={
                     "properties": {"path": {"type": "string"}},
                     "required": ["path"],
@@ -238,13 +361,10 @@ class FsCoreExtension:
             ),
             ToolSpec(
                 name="read_lines",
-                description="Dosya veya artifact (art_001) içinden belirtilen 1-tabanlı satır aralığını oku.",
+                description="Dosya veya artifact satır aralığı oku (1-tabanlı).",
                 parameters={
                     "properties": {
-                        "path": {
-                            "type": "string",
-                            "description": "Dosya yolu, @mount/yol veya artifact ID (örn. art_001)",
-                        },
+                        "path": {"type": "string"},
                         "start_line": {"type": "integer", "default": 1},
                         "end_line": {"type": "integer", "default": 50},
                     },
@@ -255,14 +375,11 @@ class FsCoreExtension:
             ),
             ToolSpec(
                 name="search_in_file",
-                description="Dosya veya artifact (art_001) içinde anahtar kelime ya da regex ile satır ara.",
+                description="Dosya/artifact içinde metin veya regex ara.",
                 parameters={
                     "properties": {
-                        "path": {
-                            "type": "string",
-                            "description": "Dosya yolu, @mount/yol veya artifact ID (örn. art_001)",
-                        },
-                        "query": {"type": "string", "description": "Aranacak metin veya regex"},
+                        "path": {"type": "string"},
+                        "query": {"type": "string"},
                         "regex": {"type": "boolean", "default": False},
                         "max_matches": {"type": "integer", "default": 30},
                     },
@@ -337,18 +454,41 @@ class FsCoreExtension:
             ),
             ToolSpec(
                 name="list_files",
-                description="Workspace veya izinli bir mount (@desktop vb.) içindeki dosyaları listele.",
+                description="İzinli kökteki tüm dosyaları listele.",
                 parameters={
                     "properties": {
-                        "path": {
-                            "type": "string",
-                            "description": "Opsiyonel alt dizin veya @mount adı (varsayılan: workspace)",
-                            "default": "",
-                        }
+                        "path": {"type": "string", "default": ""}
                     },
                     "required": [],
                 },
                 fn=list_files,
+                risk="read_only",
+            ),
+            ToolSpec(
+                name="list_dir",
+                description="Klasör yapısını listele (ls/dir yerine).",
+                parameters={
+                    "properties": {
+                        "path": {"type": "string", "default": ""},
+                        "max_depth": {"type": "integer", "default": 2},
+                    },
+                    "required": [],
+                },
+                fn=list_dir,
+                risk="read_only",
+            ),
+            ToolSpec(
+                name="search_files",
+                description="Dosya adı veya metin ara (find/grep yerine).",
+                parameters={
+                    "properties": {
+                        "query": {"type": "string"},
+                        "path": {"type": "string", "default": ""},
+                        "glob": {"type": "string", "default": "*"},
+                    },
+                    "required": ["query"],
+                },
+                fn=search_files,
                 risk="read_only",
             ),
             ToolSpec(
@@ -374,6 +514,6 @@ class FsCoreExtension:
         )
         return (
             f"{mount_note}"
-            "Büyük veya yapısal (CSV/JSON/kod) dosyaları parça parça okumak için "
-            "read_lines ve search_in_file araçlarını (dosya yolu veya art_XXX ID ile) kullan."
+            "Klasör ve dosya keşfi için run_shell (ls/find/dir/grep) yerine daima list_dir, "
+            "list_files ve search_files kullan. Büyük/yapısal dosyalarda read_lines ve search_in_file tercih et."
         )

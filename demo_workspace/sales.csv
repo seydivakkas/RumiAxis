@@ -1,0 +1,7 @@
+order_id,customer,tier,amount_tl
+ORD-101,Ali Kaya,standard,1200
+ORD-102,Ayse Demir,VIP,2500
+ORD-103,Mehmet Yilmaz,standard,800
+ORD-104,Zeynep Celik,VIP,1800
+ORD-105,Can Aydin,standard,700
+ORD-106,Elif Sahin,VIP,3000
