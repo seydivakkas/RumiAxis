@@ -1,0 +1,25 @@
+id: r5
+icon: git-diff
+name: Güvenli Yama Düzenleme
+category: dosya
+description: Dosyayı baştan yazmadan bağlam ve SHA-256 hash kontrollü apply_patch ile hedefli düzenleme yapar.
+risk: workspace_write
+profile: file-organizer
+extensions:
+  - fs_core
+perm: smart
+max_steps: 12
+parameters:
+  - name: target_file
+    label: Hedef dosya
+    type: workspace_file
+    default: app.py
+  - name: change_goal
+    label: Yapılacak değişiklik
+    type: string
+    default: Belirtilen fonksiyonu iyileştir
+plan:
+  - "{{target_file}} dosyasını read_lines ile okuyup ilgili satır bağlamını çıkar"
+  - "Sadece hedef bloğu apply_patch ile değiştir (dosyanın kalanına dokunma)"
+  - "Değişikliği read_lines ile tekrar kontrol et"
+prompt: "{{target_file}} üzerinde şu değişikliği yalnızca apply_patch kullanarak (dosyayı baştan yazmadan) uygula: {{change_goal}}"

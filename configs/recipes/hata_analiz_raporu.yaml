@@ -1,4 +1,22 @@
 id: r2
 icon: bug
 name: Hata Analiz Raporu
-prompt: experiments/results/pilot.csv için hata taksonomisi özeti çıkar.
+category: analiz
+description: CSV deney sonuçlarını salt okunur inceleyip hata taksonomisi özeti çıkarır.
+risk: read_only
+profile: research-readonly
+extensions:
+  - fs_core
+  - memory_fts
+perm: smart
+max_steps: 12
+parameters:
+  - name: csv_file
+    label: CSV dosyası
+    type: workspace_file
+    default: experiments/results/pilot.csv
+plan:
+  - "{{csv_file}} başlığını ve satır sayısını read_lines ile incele"
+  - "Başarısız koşuları search_in_file ile süz"
+  - "Kısa hata taksonomisi özeti sun"
+prompt: "{{csv_file}} için hata taksonomisi özeti çıkar."

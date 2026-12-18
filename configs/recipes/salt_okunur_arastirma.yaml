@@ -1,0 +1,25 @@
+id: r6
+icon: search
+name: Salt-Okunur Araştırma
+category: analiz
+description: Yazma, silme ve kabuk kapalıyken (~496t şema yüküyle) dosya veya proje incelemesi yapar.
+risk: read_only
+profile: research-readonly
+extensions:
+  - fs_core
+  - memory_fts
+perm: smart
+max_steps: 10
+parameters:
+  - name: target_file
+    label: İncelenecek dosya
+    type: workspace_file
+    default: README.md
+  - name: question
+    label: Araştırma sorusu
+    type: string
+    default: Temel bileşenleri ve olası riskleri özetle
+plan:
+  - "{{target_file}} dosyasını read_lines veya search_in_file ile incele"
+  - "Bulguları satır numaralı kanıtlarla özetle"
+prompt: "{{target_file}} dosyasını salt okunur inceleyip şu soruyu kanıtlarıyla yanıtla: {{question}}"

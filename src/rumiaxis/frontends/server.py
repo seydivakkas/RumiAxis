@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from rumiaxis.core.interfaces import LLMClient
 from rumiaxis.core.profiles import list_profiles
+from rumiaxis.core.recipes import load_recipes
 from rumiaxis.web.runtime import BusyError, SessionManager
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "static"
@@ -66,34 +67,13 @@ class TuiReq(BaseModel):
     command: str
 
 
-def _load_recipes(root: Path) -> list[dict[str, Any]]:
-    recipes_dir = root / "configs" / "recipes"
-    items: list[dict[str, Any]] = []
-    if recipes_dir.is_dir():
-        for fp in sorted(recipes_dir.glob("*.yaml")):
-            try:
-                data = yaml.safe_load(fp.read_text(encoding="utf-8"))
-            except Exception:
-                continue
-            if isinstance(data, dict) and data.get("name") and data.get("prompt"):
-                items.append(
-                    {
-                        "id": str(data.get("id") or fp.stem),
-                        "icon": str(data.get("icon") or "sparkles"),
-                        "name": str(data["name"]),
-                        "prompt": str(data["prompt"]),
-                    }
-                )
-            elif isinstance(data, dict) and isinstance(data.get("recipes"), list):
-                items.extend(data["recipes"])
-    if items:
-        return items
+class ApplyRecipeReq(BaseModel):
+    recipe_id: str
+    params: dict[str, Any] = Field(default_factory=dict)
 
-    single = root / "configs" / "recipes.yaml"
-    if not single.exists():
-        return []
-    data = yaml.safe_load(single.read_text(encoding="utf-8")) or {}
-    return list(data.get("recipes") or [])
+
+def _load_recipes(root: Path) -> list[dict[str, Any]]:
+    return [r.to_dict() for r in load_recipes(root)]
 
 
 def create_app(
@@ -266,6 +246,15 @@ def create_app(
             return manager.undo_last_run(session_id, run_id=run_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/{session_id}/apply-recipe")
+    def apply_recipe(session_id: str, req: ApplyRecipeReq) -> dict[str, Any]:
+        try:
+            return manager.apply_recipe(session_id, req.recipe_id, req.params)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/sessions/{session_id}/escalations/{request_id}")
     def escalate(session_id: str, request_id: str, req: EscalationReq) -> dict[str, Any]:

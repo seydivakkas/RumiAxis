@@ -1,4 +1,30 @@
 id: r1
 icon: file-code
 name: Kod Yaz & Test Et
-prompt: app.py için fonksiyon yaz, py_compile ve pytest ile doğrula.
+category: kodlama
+description: Hedef Python dosyasını güvenli yama ile düzenleyip py_compile ve pytest ile doğrular.
+risk: exec_or_external
+profile: sandbox-coder
+extensions:
+  - fs_core
+  - memory_fts
+  - shell_sandbox
+perm: smart
+max_steps: 18
+parameters:
+  - name: target_file
+    label: Hedef dosya
+    type: workspace_file
+    default: app.py
+  - name: test_cmd
+    label: Test komutu
+    type: string
+    default: pytest -q
+plan:
+  - "{{target_file}} dosyasını read_lines ile incele"
+  - "İstenen değişikliği apply_patch veya write_file ile uygula"
+  - "py_compile ve {{test_cmd}} ile doğrula"
+verify:
+  - kind: py_compile
+    path: "{{target_file}}"
+prompt: "{{target_file}} için fonksiyon yaz/güncelle, py_compile ve {{test_cmd}} ile doğrula."

@@ -1,0 +1,28 @@
+id: r4
+icon: scale
+name: Satış & İade Mutabakatı
+category: analiz
+description: Kural belgesi ve çok sayfalı satış/iade CSV tablolarından kanıtlı mutabakat raporu üretir.
+risk: workspace_write
+profile: file-organizer
+extensions:
+  - fs_core
+perm: smart
+max_steps: 20
+parameters:
+  - name: policy_file
+    label: Kural dosyası
+    type: workspace_file
+    default: policy.txt
+  - name: output_file
+    label: Rapor dosyası
+    type: string
+    default: reconciliation_report.json
+plan:
+  - "{{policy_file}} içindeki iade ve VIP telafi kurallarını oku"
+  - "Satış ve iade CSV sayfalarını read_lines / search_in_file ile eksiksiz incele"
+  - "Brüt satış, onaylı iade, VIP kredisi ve net geliri kanıt satırlarıyla {{output_file}} dosyasına yaz"
+verify:
+  - kind: file_exists
+    path: "{{output_file}}"
+prompt: "{{policy_file}} kurallarına göre tüm satış ve iade CSV sayfalarını mutabık kıl; net geliri ve kanıt satırlarını {{output_file}} dosyasına yaz."

@@ -285,3 +285,25 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 | **Commit 8** | İnternetsiz tek kullanımlık laboratuvar kabini | `--network=none`, `--read-only`, CPU/RAM/PID kotalı Docker sandbox, sır maskeleme ve `sandbox.completed` kartı |
 | **Commit 9** | Kitabı baştan yazmak yerine tek satıra düzeltme bandı + işe uygun alet çantası | Hash/bağlam kontrollü `apply_patch` ve yetenek profilleri (`research-readonly` %59 daha az şema tokenı) |
 | **Commit 10** | Kaygan pistte güvenlik ehliyet sınavı | Prompt-injection & yıkıcı silme benchmark'ı, 3 zorunlu güvenlik metriği ve **Release Gate** (**80/80 test**) |
+
+---
+
+## Commit 11 — `feat: add rich recipe schema, profile binding, and parameter UI`
+
+### ELI5 Özeti
+*Benzeri:* Yemek tarifini sadece *"Makarna yap"* yazan tek satırlık not olmaktan çıkarıp; *"Hangi tencere lazım (profil/eklenti), kaç dakikada pişer (`max_steps`), hangi malzemeyi seçmek istiyorsun (parametre formu) ve adım adım ne yapacaksın (HTN planı)?"* bilgisini tek tıkla mutfağa hazırlayan akıllı tarif kartına dönüştürmek.
+
+### Eklenen Özellikler
+1. **Geriye Dönük Uyumlu Zengin Tarif Motoru (`src/rumiaxis/core/recipes.py`):**
+   - Eski 4 alanlı (`id`, `icon`, `name`, `prompt`) tarifler bozulmadan çalışırken yeni zengin alanlar desteklenir: `profile`, `extensions`, `perm`, `max_steps`, `risk`, `category`, `description`, `parameters` (`string` | `workspace_file` | `select`), `plan` (HTN alt görev şablonları) ve `verify`.
+   - `render_recipe()` zorunlu parametre kontrolü yapar ve `{{param}}` yer tutucularını hem `prompt` hem `plan` hem `verify` şablonlarına işler; `estimate_profile_tokens()` her tarifin profil şema token yükünü (`~496t` – `~1197t`) hesaplar.
+2. **3 Güncellenmiş + 3 Yeni Hazır Tarif (`configs/recipes/*.yaml`):**
+   - Mevcut `r1` (*Kod Yaz & Test Et* · `sandbox-coder`), `r2` (*Hata Analiz Raporu* · `research-readonly`), `r3` (*Dosya Özetleme* · `file-organizer`) zengin şemaya yükseltildi.
+   - Yeni hazır tarifler eklendi: `r4` (**Satış & İade Mutabakatı**), `r5` (**Güvenli Yama Düzenleme** — `apply_patch`), `r6` (**Salt-Okunur Araştırma** — `research-readonly`, `~496t`).
+3. **Otomatik Profil/Eklenti/HTN Bağlama ve Satır İçi Parametre Formu (`web/runtime.py`, `frontends/server.py`, `index.html`, `app.js`):**
+   - `POST /api/sessions/{session_id}/apply-recipe` ucu tarifi işler; oturumun `profile`, `perm`, `active_exts`, `max_steps` ayarlarını ve sağ paneldeki **HTN görev ağacını** otomatik kurar.
+   - Sol menüdeki tarif kartlarına risk rozeti (`salt-okunur` / `düzenleme` / `sandbox` / `yıkıcı`), profil adı ve tahmini token maliyeti (`~496t`) eklendi; parametreli tariflere tıklandığında yazma alanının hemen üstünde `/api/files` açılır listeli satır içi parametre formu açılır.
+
+### Doğrulama
+- `tests/test_commit11_rich_recipes.py` eklendi (4 yeni test: eski 4 alanlı tarif uyumluluğu, parametre doğrulama/yerleştirme, 6 hazır tarifin metadata ve token yükü kontrolü, `POST /api/sessions/{id}/apply-recipe` profil/HTN bağlama).
+- `pytest -q`: **84/84 geçti** (`node --check` JS temiz).

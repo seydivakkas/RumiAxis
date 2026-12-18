@@ -16,6 +16,7 @@ import yaml
 from rumiaxis.core.extensions import ExtensionManager
 from rumiaxis.core.fs_policy import FilesystemPolicy
 from rumiaxis.core.profiles import get_profile
+from rumiaxis.core.recipes import find_recipe, render_recipe
 from rumiaxis.core.trash import TrashManager
 from rumiaxis.core.interfaces import (
     BaseHook,
@@ -295,6 +296,9 @@ class WebSession:
     state: TaskState
     condition: str = "full"
     profile: str = "full"
+    max_steps_override: int | None = None
+    active_recipe_id: str | None = None
+    recipe_verify: list[dict[str, Any]] = field(default_factory=list)
     active_exts: set[str] = field(default_factory=lambda: {"fs_core", "memory_fts"})
     always_allowed: set[str] = field(default_factory=set)
     hook_events: list[dict[str, Any]] = field(default_factory=list)
@@ -772,7 +776,12 @@ class SessionManager:
             tracer = WebTracerHook(self.traces_dir, session.id, session, self.hub)
             session.fault.set_tracer(tracer)
             events_hook = WebEventsHook(session, self.hub)
-            max_steps = int(self.cfg.get("loop", {}).get("max_steps", 25))
+            default_steps = int(self.cfg.get("loop", {}).get("max_steps", 25))
+            max_steps = (
+                int(session.max_steps_override)
+                if session.max_steps_override
+                else default_steps
+            )
 
             if session.perm == "chat":
                 loop = AgentLoop(
@@ -1631,6 +1640,60 @@ class SessionManager:
         timed.sort(key=lambda pair: pair[0])
         return [header, *[entry for _, entry in timed]]
 
+    def apply_recipe(
+        self,
+        session_id: str,
+        recipe_id: str,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        session = self.get_session(session_id)
+        recipe = find_recipe(self.root, recipe_id)
+        if recipe is None:
+            raise KeyError(f"Bilinmeyen tarif: {recipe_id}")
+        rendered = render_recipe(recipe, params)
+
+        known_exts = {m["id"] for m in self._ext_catalog_meta}
+        next_exts = {"fs_core"}
+        for ename in recipe.extensions:
+            if ename in known_exts:
+                next_exts.add(ename)
+
+        with session.lock:
+            session.profile = recipe.profile
+            session.perm = recipe.perm
+            session.active_exts = next_exts
+            session.max_steps_override = recipe.max_steps
+            session.active_recipe_id = recipe.id
+            session.recipe_verify = list(rendered.verify)
+            if rendered.plan:
+                WorkingMemory(session.state).set_plan(rendered.plan)
+
+        store = CheckpointStore(self.db_path)
+        try:
+            store.save(session.state)
+        finally:
+            store.close()
+
+        session.add_note(
+            f"Tarif bağlandı: {recipe.name} (profil: {recipe.profile}, ~{recipe.estimated_tokens}t)"
+        )
+        self._save_index()
+        self.hub.publish_snapshot(session)
+        return {
+            "ok": True,
+            "recipe_id": recipe.id,
+            "name": recipe.name,
+            "profile": recipe.profile,
+            "extensions": sorted(next_exts),
+            "perm": recipe.perm,
+            "max_steps": recipe.max_steps,
+            "risk": recipe.risk,
+            "estimated_tokens": recipe.estimated_tokens,
+            "prompt": rendered.prompt,
+            "plan": rendered.plan,
+            "snapshot": self.build_snapshot(session),
+        }
+
     def undo_last_run(
         self, session_id: str, run_id: str | None = None
     ) -> dict[str, Any]:
@@ -1711,6 +1774,9 @@ class SessionManager:
                 "perm": session.perm,
                 "condition": session.condition,
                 "profile": session.profile,
+                "active_recipe_id": session.active_recipe_id,
+                "max_steps": session.max_steps_override
+                or int(self.cfg.get("loop", {}).get("max_steps", 25)),
                 "steps": session.state.step,
                 "running": session.running,
             }
