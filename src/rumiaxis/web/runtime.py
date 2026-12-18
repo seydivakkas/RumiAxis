@@ -432,13 +432,16 @@ class SessionManager:
         self.run_pytest_on_write = bool(web_cfg.get("run_pytest_on_write", False))
         self.allow_host_shell = bool(web_cfg.get("allow_host_shell", False))
         raw_docker = web_cfg.get("shell_docker_image")
-        sbx_default_img = str(
+        self._raw_docker_cfg = str(raw_docker) if raw_docker is not None else None
+        self._default_docker_image = str(
             (self.cfg.get("sandbox") or {}).get("default_docker_image") or DEFAULT_DOCKER_IMAGE
         )
-        self.shell_docker_image = resolve_docker_image(
-            str(raw_docker) if raw_docker is not None else None,
-            default_image=sbx_default_img,
+        self._docker_probe_ts = 0.0
+        self._cached_docker_image: str | None = resolve_docker_image(
+            self._raw_docker_cfg,
+            default_image=self._default_docker_image,
         )
+        self._docker_probe_ts = time.time()
         self.mcp_configs: list[dict[str, Any]] = list(self.cfg.get("mcp_servers") or [])
 
         self.workspace_dir.mkdir(parents=True, exist_ok=True)
@@ -466,6 +469,32 @@ class SessionManager:
             ),
         )
         self._load_sessions()
+
+    @property
+    def shell_docker_image(self) -> str | None:
+        if (
+            self._raw_docker_cfg
+            and self._raw_docker_cfg.strip().lower() == "auto"
+            and (time.time() - self._docker_probe_ts) > 5.0
+        ):
+            prev = self._cached_docker_image
+            self._cached_docker_image = resolve_docker_image(
+                self._raw_docker_cfg,
+                default_image=self._default_docker_image,
+            )
+            self._docker_probe_ts = time.time()
+            if self._cached_docker_image != prev and hasattr(self, "_ext_catalog_meta"):
+                self._ext_catalog_meta = self._compute_ext_catalog_meta()
+        return self._cached_docker_image
+
+    @shell_docker_image.setter
+    def shell_docker_image(self, value: str | None) -> None:
+        self._raw_docker_cfg = value
+        self._cached_docker_image = resolve_docker_image(
+            value,
+            default_image=getattr(self, "_default_docker_image", DEFAULT_DOCKER_IMAGE),
+        )
+        self._docker_probe_ts = time.time()
 
     def _compute_ext_catalog_meta(self) -> list[dict[str, Any]]:
         dummy_ctx = RunContext(run_id="_meta", goal="", workdir=self.workspace_dir)

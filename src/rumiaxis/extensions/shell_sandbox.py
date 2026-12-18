@@ -30,13 +30,31 @@ def is_docker_available() -> bool:
         return False
 
 
+def has_local_docker_image(image: str) -> bool:
+    """Belirtilen imaj yerel Docker deposunda hazır mı kontrol eder."""
+    if not image or shutil.which("docker") is None:
+        return False
+    try:
+        proc = subprocess.run(
+            ["docker", "image", "inspect", image],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
 def resolve_docker_image(
     configured: str | None,
     *,
     default_image: str = DEFAULT_DOCKER_IMAGE,
+    fallback_image: str = DEFAULT_DOCKER_IMAGE,
     docker_available_fn: Callable[[], bool] | None = None,
+    image_exists_fn: Callable[[str], bool] | None = None,
 ) -> str | None:
-    """'auto' verildiğinde Docker kurulu ve çalışıyorsa varsayılan imajı döndürür."""
+    """'auto' verildiğinde Docker kurulu ve çalışıyorsa uygun yerel/varsayılan imajı döndürür."""
     if configured is None:
         return None
     clean = str(configured).strip()
@@ -44,7 +62,14 @@ def resolve_docker_image(
         return None
     if clean.lower() == "auto":
         check = docker_available_fn or is_docker_available
-        return default_image if check() else None
+        if not check():
+            return None
+        if default_image != fallback_image:
+            exists_fn = image_exists_fn or has_local_docker_image
+            if exists_fn(default_image):
+                return default_image
+            return fallback_image
+        return default_image
     return clean
 
 _DENY_PATTERNS = (
@@ -135,16 +160,20 @@ class ShellSandboxExtension:
         if self.docker_image:
             self.execution_mode = "docker_sandbox"
             self.summary = (
-                f"Docker ({self.docker_image}) tek kullanımlık sandbox: --network=none, "
+                f"Docker ({self.docker_image}) izole sandbox: --network=none, "
                 f"--read-only, {self.cpus} CPU, {self.memory} RAM (risk: exec_or_external)."
             )
         else:
             self.execution_mode = "host_execution"
-            state_lbl = "etkin" if self.allow_host_exec else "varsayılan kapalı"
-            self.summary = (
-                f"Workspace içinde host execution kabuk komutu ({state_lbl}, "
-                "sandbox değil; risk: exec_or_external)."
-            )
+            if self.allow_host_exec:
+                self.summary = (
+                    "Host execution kabuk komutu (açık izinle etkin, konteyner değil; risk: exec_or_external)."
+                )
+            else:
+                self.summary = (
+                    "Docker kapalı — konteyner sandbox için Docker Desktop'ı başlatın "
+                    "(host execution güvenlik nedeniyle kapalı; risk: exec_or_external)."
+                )
 
     def _effective_ro_mounts(self, ctx: RunContext | None = None) -> list[MountSpec]:
         mounts: list[MountSpec] = []
