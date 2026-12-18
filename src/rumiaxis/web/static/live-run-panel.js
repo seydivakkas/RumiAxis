@@ -242,6 +242,21 @@
         return true;
       }
 
+      if (ev === 'mcp.tool_called') {
+        const ok = !!rec.ok;
+        const latMs = Number(rec.latency_ms || 0);
+        this.items.push({
+          key,
+          seq: rec.seq,
+          step,
+          kind: 'mcp',
+          tone: ok ? 'indigo' : 'rose',
+          summary: `MCP (${rec.server || 'ext'}/${rec.tool || 'tool'}) [${rec.risk || 'exec'}] · ${latMs} ms · ${ok ? 'ok' : 'hata'}`,
+          details: rec,
+        });
+        return true;
+      }
+
       if (ev === 'subagent.completed') {
         const ok = !!rec.passed;
         const arts = Array.isArray(rec.artifact_ids) && rec.artifact_ids.length

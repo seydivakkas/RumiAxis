@@ -406,3 +406,22 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 ### Doğrulama
 - `tests/test_commit16_isolated_subagents.py` eklendi (2 test: profil çıkarım kuralları; 3 adımlı `research-readonly → file-organizer → sandbox-coder` zincirinde dar araç kısıtlaması, temiz bağlam, `art_001` devri ve sıfır ham içerik sızıntısı).
 - `pytest -q`: **98/98 geçti** (`node --check` JS temiz).
+
+---
+
+## Commit 17 — `feat: add MCP tool bridge with automatic risk-tier enforcement`
+
+### ELI5 Özeti
+*Benzeri:* Eve dışarıdan yeni bir elektrikli alet (PDF okuyucu, Excel, Git veya veritabanı MCP eklentisi) getirdiğinde onu doğrudan prize takmak yerine önce sigorta kutusundan geçirmek: *"Sadece okuyan mı, yazan mı, dışarıya bağlanan mı, yoksa silen mi?"* diye etiketlemek; dosya isteyen her harici aleti kapıdaki izin duvarından (`.env`/salt-okunur kontrolü) geçirip yıkıcı olanları insan onayına bağlamak.
+
+### Eklenen Özellikler
+1. **Otomatik 4 Katmanlı Risk Sınıflandırması (`extensions/mcp_bridge.py`):**
+   - `infer_mcp_tool_risk()`: MCP `annotations` (`readOnlyHint`, `destructiveHint`, `openWorldHint`), açık `risk` alanı ve sunucu `tool_risk_overrides` beyanlarını okuyarak her araca `read_only`, `workspace_write`, `exec_or_external` veya `destructive` sınıfı atar.
+   - **Fail-Closed & Yıkıcı Yükseltme:** Risk beyanı olmayan harici araçlar varsayılan `exec_or_external` sayılır (asla sessizce `read_only` olmaz); `delete`/`drop`/`remove`/`truncate`/`rm`/`force_push` gibi yıkıcı araçlar sahte `readOnlyHint: true` taşısalar bile **`destructive`** olarak kilitlenir ve Commit 7 onay kapısından geçmek zorundadır.
+2. **MCP Argümanlarında Otomatik `FilesystemPolicy` Duvarı ve Gizlilik Filtresi (`mcp_bridge.py`, `live-run-panel.js`):**
+   - `path`, `file_path`, `repo_path`, `directory` gibi dosya yolu argümanları MCP sunucusuna iletilmeden önce `FilesystemPolicy.authorize()` süzgecinden geçer (`.env`, `../`, salt-okunur mounta yazma sunucuya ulaşmadan engellenir ve `path_policy_decision` yazılır).
+   - Harici MCP çıktıları `redact_sensitive_output()` ile maskelenir ve `mcp.tool_called` telemetrisi (ham argüman/çıktı sızdırmadan) JSONL + Canlı panele aktarılır.
+
+### Doğrulama
+- `tests/test_commit17_mcp_risk_enforcement.py` eklendi (2 test: fail-closed + sahte `readOnlyHint` yıkıcı koruması; 4 araçlı sahte stdio MCP sunucusuyla risk ataması, `.env`/`../`/`@desktop:ro` engeli, çıktı maskeleme, onay kapısı ve `mcp.tool_called` telemetrisi).
+- `pytest -q`: **100/100 geçti** (`node --check` JS temiz).
