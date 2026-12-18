@@ -413,12 +413,18 @@ class SessionManager:
             fs_policy = FilesystemPolicy.from_config(
                 self.workspace_dir, self.cfg.get("filesystem")
             )
+            sbx_cfg = self.cfg.get("sandbox", {}) or {}
             builtins = [
                 FsCoreExtension(policy=fs_policy),
                 MemoryExtension(dummy_wm, dummy_pm),
                 ShellSandboxExtension(
+                    timeout_s=int(sbx_cfg.get("timeout_s", 20)),
                     docker_image=self.shell_docker_image,
                     allow_host_exec=self.allow_host_shell,
+                    cpus=str(sbx_cfg.get("cpus", "1.0")),
+                    memory=str(sbx_cfg.get("memory", "256m")),
+                    pids_limit=int(sbx_cfg.get("pids_limit", 64)),
+                    tmpfs_size=str(sbx_cfg.get("tmpfs_size", "64m")),
                 ),
             ]
             items: list[dict[str, Any]] = []
@@ -788,10 +794,16 @@ class SessionManager:
                 ext_mgr.register(FsCoreExtension(policy=fs_policy))
                 if flags["use_memory"] and pm is not None:
                     ext_mgr.register(MemoryExtension(wm, pm))
+                sbx_cfg = self.cfg.get("sandbox", {}) or {}
                 ext_mgr.register(
                     ShellSandboxExtension(
+                        timeout_s=int(sbx_cfg.get("timeout_s", 20)),
                         docker_image=self.shell_docker_image,
                         allow_host_exec=self.allow_host_shell,
+                        cpus=str(sbx_cfg.get("cpus", "1.0")),
+                        memory=str(sbx_cfg.get("memory", "256m")),
+                        pids_limit=int(sbx_cfg.get("pids_limit", 64)),
+                        tmpfs_size=str(sbx_cfg.get("tmpfs_size", "64m")),
                     )
                 )
 

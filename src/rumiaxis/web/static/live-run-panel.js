@@ -54,6 +54,7 @@
       this._openChain = null;
       this.pendingApproval = null;
       this.undoableRuns = [];
+      this.lastSandbox = null;
       this.items = [];
       this._seenKeys = new Set();
     }
@@ -233,6 +234,40 @@
           kind: 'policy',
           tone: allowed ? 'slate' : 'rose',
           summary: `${toolName} [${action}] · ${mount} · ${allowed ? 'izin verildi' : `reddedildi (${reason})`}`,
+          details: rec,
+        });
+        return true;
+      }
+
+      if (ev === 'sandbox.completed') {
+        const exitCode = Number(rec.exit_code ?? -1);
+        const durMs = Number(rec.duration_ms || 0);
+        const timedOut = !!rec.timed_out;
+        const ok = !timedOut && exitCode === 0;
+        this.lastSandbox = {
+          mode: String(rec.mode || 'docker_sandbox'),
+          docker_image: String(rec.docker_image || ''),
+          exit_code: exitCode,
+          duration_ms: durMs,
+          timed_out: timedOut,
+          cpu_limit: String(rec.cpu_limit || '—'),
+          memory_limit: String(rec.memory_limit || '—'),
+          pids_limit: Number(rec.pids_limit || 0),
+          network: String(rec.network || '—'),
+          read_only_rootfs: !!rec.read_only_rootfs,
+          ro_mounts_count: Number(rec.ro_mounts_count || 0),
+          stdout_bytes: Number(rec.stdout_bytes || 0),
+          stderr_bytes: Number(rec.stderr_bytes || 0),
+          redacted_secrets: Number(rec.redacted_secrets || 0),
+        };
+        const statusTxt = timedOut ? 'zaman aşımı' : `exit=${exitCode}`;
+        this.items.push({
+          key,
+          seq: rec.seq,
+          step,
+          kind: 'sandbox',
+          tone: ok ? 'emerald' : 'rose',
+          summary: `Sandbox (${this.lastSandbox.mode}) · ${statusTxt} · ${durMs} ms`,
           details: rec,
         });
         return true;
@@ -616,6 +651,26 @@
            </button>`
         : '';
 
+      const sbx = store.lastSandbox;
+      const sandboxCardHtml = sbx
+        ? `
+          <div id="live-sandbox-card" class="rounded-xl bg-slate-900/70 border border-slate-800 p-2.5 space-y-1.5 text-[11px] font-mono">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold font-sans">Sandbox Yürütme</span>
+              <span class="text-[10px] ${sbx.timed_out || sbx.exit_code !== 0 ? 'text-rose-300' : 'text-emerald-300'}">${sbx.timed_out ? 'zaman aşımı' : `exit=${escHtml(sbx.exit_code)}`}</span>
+            </div>
+            <div class="grid grid-cols-2 gap-1 text-slate-400">
+              <div>Mod: <span class="text-slate-100">${escHtml(sbx.mode)}</span></div>
+              <div>Süre: <span class="text-cyan-300">${escHtml(sbx.duration_ms)} ms</span></div>
+              <div>Kota: <span class="text-slate-100">${escHtml(sbx.cpu_limit)} CPU / ${escHtml(sbx.memory_limit)}</span></div>
+              <div>İzolasyon: <span class="text-slate-100">net=${escHtml(sbx.network)}${sbx.read_only_rootfs ? ' · ro' : ''}</span></div>
+              <div>Çıktı: <span class="text-slate-200">${escHtml(sbx.stdout_bytes)}B / ${escHtml(sbx.stderr_bytes)}B</span></div>
+              <div>Maskelenen: <span class="${sbx.redacted_secrets > 0 ? 'text-amber-300' : 'text-slate-400'}">${escHtml(sbx.redacted_secrets)} sır</span></div>
+            </div>
+          </div>
+        `
+        : '';
+
       container.innerHTML = `
         <div class="flex items-center justify-between">
           <h2 class="text-xs font-semibold text-slate-200">Canlı Koşu &amp; Performans</h2>
@@ -624,6 +679,7 @@
 
         ${approvalCardHtml}
         ${undoBtnHtml}
+        ${sandboxCardHtml}
 
         <div class="grid grid-cols-2 gap-2 text-[11px] font-mono">
           <div class="rounded-xl bg-slate-900/80 border border-slate-800 p-2">

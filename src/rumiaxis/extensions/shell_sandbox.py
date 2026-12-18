@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
+import time
+import uuid
 from pathlib import Path
+from typing import Any
 
+from rumiaxis.core.fs_policy import FilesystemPolicy, MountSpec
 from rumiaxis.core.interfaces import Hook, RunContext, ToolSpec
 
 _DENY_PATTERNS = (
@@ -14,19 +19,55 @@ _DENY_PATTERNS = (
     "dd if=/dev/",
 )
 
+# stdout/stderr içindeki olası gizli anahtar ve kimlik bilgilerini maskeleyen kalıplar
+_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+        re.MULTILINE,
+    ),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._\-]{12,}\b"),
+    re.compile(
+        r"(?i)\b([A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY)[A-Z0-9_]*\s*[=:]\s*)([^\s\"'`,;]{4,})"
+    ),
+)
+
+
+def redact_sensitive_output(text: str) -> tuple[str, int]:
+    """stdout/stderr çıktısındaki gizli anahtar/parola kalıplarını maskeler."""
+    if not text:
+        return text, 0
+    total = 0
+    out = text
+    for pat in _SECRET_PATTERNS:
+        if pat.groups >= 2:
+            out, n = pat.subn(r"\1[REDACTED]", out)
+        elif pat.groups == 1:
+            out, n = pat.subn(r"\1[REDACTED]", out)
+        else:
+            out, n = pat.subn("[REDACTED]", out)
+        total += n
+    return out, total
+
 
 class ShellSandboxExtension:
-    """Docker veya açık izinli ana makine (host execution) kabuk eklentisi.
+    """Sertleştirilmiş tek kullanımlık Docker sandbox veya açık izinli host execution eklentisi.
 
-    always_active=False: 8K bağlamı korumak için yalnızca talep üzerine yüklenir.
-    docker_image verilmediğinde ana makine yürütmesi (host execution) varsayılan
-    olarak kapalıdır (allow_host_exec=False).
+    - `docker_image` verildiğinde konteyner her çağrıda tek kullanımlık (`--rm`),
+      ağsız (`--network=none`), salt okunur kök dosya sistemli (`--read-only`),
+      CPU/RAM/PID kotalı ve sert zaman aşımı korumalı çalışır.
+    - Ek kök klasörler (ör. `~/Desktop`) yalnızca salt okunur (`:ro`, `/mounts/<ad>`)
+      olarak bağlanır.
+    - `docker_image` verilmediğinde ana makine yürütmesi (`host_execution`) varsayılan
+      olarak kapalıdır (`allow_host_exec=False`).
     """
 
     name = "shell_sandbox"
     summary = (
-        "Workspace içinde kabuk komutu çalıştırır: docker_image yoksa host execution "
-        "(varsayılan kapalı, risk: exec_or_external)."
+        "İzole Docker konteynerinde veya açık izinli host execution modunda kabuk komutu "
+        "çalıştırır (risk: exec_or_external)."
     )
     always_active = False
 
@@ -37,17 +78,29 @@ class ShellSandboxExtension:
         docker_image: str | None = None,
         always_active: bool = False,
         allow_host_exec: bool = False,
+        *,
+        cpus: str = "1.0",
+        memory: str = "256m",
+        pids_limit: int = 64,
+        tmpfs_size: str = "64m",
+        ro_mounts: list[MountSpec] | None = None,
     ) -> None:
-        self.timeout_s = timeout_s
-        self.max_output_chars = max_output_chars
+        self.timeout_s = int(timeout_s)
+        self.max_output_chars = int(max_output_chars)
         self.docker_image = docker_image
         self.always_active = always_active
         self.allow_host_exec = allow_host_exec
+        self.cpus = str(cpus)
+        self.memory = str(memory)
+        self.pids_limit = int(pids_limit)
+        self.tmpfs_size = str(tmpfs_size)
+        self.ro_mounts: list[MountSpec] = list(ro_mounts or [])
+
         if self.docker_image:
             self.execution_mode = "docker_sandbox"
             self.summary = (
-                f"Workspace içinde Docker ({self.docker_image}) ile izole kabuk "
-                "komutu çalıştırır (risk: exec_or_external)."
+                f"Docker ({self.docker_image}) tek kullanımlık sandbox: --network=none, "
+                f"--read-only, {self.cpus} CPU, {self.memory} RAM (risk: exec_or_external)."
             )
         else:
             self.execution_mode = "host_execution"
@@ -57,7 +110,87 @@ class ShellSandboxExtension:
                 "sandbox değil; risk: exec_or_external)."
             )
 
-    def _run_cmd(self, workdir: Path, command: str) -> str:
+    def _effective_ro_mounts(self, ctx: RunContext | None = None) -> list[MountSpec]:
+        mounts: list[MountSpec] = []
+        seen: set[str] = set()
+        for m in self.ro_mounts:
+            if m.name != "workspace" and m.name not in seen:
+                mounts.append(MountSpec(name=m.name, root=m.root, mode="ro"))
+                seen.add(m.name)
+        if ctx is not None:
+            policy = ctx.metadata.get("fs_policy")
+            if isinstance(policy, FilesystemPolicy):
+                for m in policy.mounts:
+                    if m.name != "workspace" and m.name not in seen:
+                        # Konteynerde ek mountlar güvenlik gereği daima salt-okunur (:ro) bağlanır
+                        mounts.append(MountSpec(name=m.name, root=m.root, mode="ro"))
+                        seen.add(m.name)
+        return mounts
+
+    def build_docker_argv(
+        self,
+        workdir: Path,
+        command: str,
+        *,
+        container_name: str,
+        ro_mounts: list[MountSpec] | None = None,
+    ) -> list[str]:
+        if not self.docker_image:
+            raise ValueError("docker_image tanımlı değil")
+        base = workdir.resolve()
+        argv: list[str] = [
+            "docker",
+            "run",
+            "--rm",
+            "--name",
+            container_name,
+            "--network=none",
+            "--read-only",
+            "--tmpfs",
+            f"/tmp:rw,noexec,nosuid,size={self.tmpfs_size}",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            f"--cpus={self.cpus}",
+            f"--memory={self.memory}",
+            f"--memory-swap={self.memory}",
+            f"--pids-limit={self.pids_limit}",
+            "-v",
+            f"{base}:/workspace:rw",
+        ]
+        for m in ro_mounts or []:
+            argv.extend(["-v", f"{m.root.resolve()}:/mounts/{m.name}:ro"])
+        argv.extend(["-w", "/workspace", self.docker_image, "sh", "-c", command])
+        return argv
+
+    @staticmethod
+    def _force_kill_container(container_name: str) -> None:
+        try:
+            subprocess.run(
+                ["docker", "rm", "-f", container_name],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+        except Exception:
+            pass
+
+    @staticmethod
+    def _emit_telemetry(ctx: RunContext | None, payload: dict[str, Any]) -> None:
+        if ctx is None:
+            return
+        tracer = ctx.metadata.get("tracer")
+        if tracer is None:
+            return
+        step = int(getattr(ctx, "step", 0) or 0)
+        log_sandbox = getattr(tracer, "log_sandbox_completed", None)
+        if callable(log_sandbox):
+            log_sandbox(step=step, **payload)
+        else:
+            log_generic = getattr(tracer, "log", None)
+            if callable(log_generic):
+                log_generic("sandbox.completed", step=step, **payload)
+
+    def _run_cmd(self, workdir: Path, command: str, ctx: RunContext | None = None) -> str:
         lowered = command.strip().lower()
         for bad in _DENY_PATTERNS:
             if bad in lowered:
@@ -65,53 +198,126 @@ class ShellSandboxExtension:
 
         base = workdir.resolve()
         base.mkdir(parents=True, exist_ok=True)
+        ro_mounts = self._effective_ro_mounts(ctx)
+        t0 = time.perf_counter()
 
         if self.docker_image:
-            argv = [
-                "docker",
-                "run",
-                "--rm",
-                "--network=none",
-                "-v",
-                f"{base}:/workspace",
-                "-w",
-                "/workspace",
-                self.docker_image,
-                "sh",
-                "-c",
+            container_name = f"rumiaxis_sbx_{uuid.uuid4().hex[:10]}"
+            argv = self.build_docker_argv(
+                base,
                 command,
-            ]
-            proc = subprocess.run(
-                argv,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout_s,
+                container_name=container_name,
+                ro_mounts=ro_mounts,
             )
+            try:
+                proc = subprocess.run(
+                    argv,
+                    capture_output=True,
+                    text=True,
+                    timeout=self.timeout_s,
+                )
+            except subprocess.TimeoutExpired as exc:
+                self._force_kill_container(container_name)
+                dur_ms = int(round((time.perf_counter() - t0) * 1000))
+                self._emit_telemetry(
+                    ctx,
+                    {
+                        "mode": "docker_sandbox",
+                        "docker_image": self.docker_image,
+                        "exit_code": -1,
+                        "duration_ms": dur_ms,
+                        "timed_out": True,
+                        "cpu_limit": self.cpus,
+                        "memory_limit": self.memory,
+                        "pids_limit": self.pids_limit,
+                        "network": "none",
+                        "read_only_rootfs": True,
+                        "ro_mounts_count": len(ro_mounts),
+                        "stdout_bytes": 0,
+                        "stderr_bytes": 0,
+                        "redacted_secrets": 0,
+                    },
+                )
+                raise TimeoutError(
+                    f"Docker sandbox zaman aşımı ({self.timeout_s}s); konteyner sonlandırıldı."
+                ) from exc
         else:
             if not self.allow_host_exec:
                 raise PermissionError(
                     "Ana makine kabuk yürütmesi (host execution) varsayılan olarak kapalıdır. "
                     "docker_image belirtin veya allow_host_exec=True ile açıkça etkinleştirin."
                 )
-            if shutil.which("sh") is None:
-                proc = subprocess.run(
-                    command,
-                    shell=True,
-                    cwd=str(base),
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout_s,
+            try:
+                if shutil.which("sh") is None:
+                    proc = subprocess.run(
+                        command,
+                        shell=True,
+                        cwd=str(base),
+                        capture_output=True,
+                        text=True,
+                        timeout=self.timeout_s,
+                    )
+                else:
+                    proc = subprocess.run(
+                        ["sh", "-c", command],
+                        cwd=str(base),
+                        capture_output=True,
+                        text=True,
+                        timeout=self.timeout_s,
+                    )
+            except subprocess.TimeoutExpired as exc:
+                dur_ms = int(round((time.perf_counter() - t0) * 1000))
+                self._emit_telemetry(
+                    ctx,
+                    {
+                        "mode": "host_execution",
+                        "docker_image": "",
+                        "exit_code": -1,
+                        "duration_ms": dur_ms,
+                        "timed_out": True,
+                        "cpu_limit": "host",
+                        "memory_limit": "host",
+                        "pids_limit": 0,
+                        "network": "host",
+                        "read_only_rootfs": False,
+                        "ro_mounts_count": 0,
+                        "stdout_bytes": 0,
+                        "stderr_bytes": 0,
+                        "redacted_secrets": 0,
+                    },
                 )
-            else:
-                proc = subprocess.run(
-                    ["sh", "-c", command],
-                    cwd=str(base),
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout_s,
-                )
+                raise TimeoutError(
+                    f"Host execution zaman aşımı ({self.timeout_s}s)."
+                ) from exc
 
-        out = (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
+        dur_ms = int(round((time.perf_counter() - t0) * 1000))
+        raw_stdout = proc.stdout or ""
+        raw_stderr = proc.stderr or ""
+        safe_stdout, red_out = redact_sensitive_output(raw_stdout)
+        safe_stderr, red_err = redact_sensitive_output(raw_stderr)
+        total_redacted = red_out + red_err
+
+        self._emit_telemetry(
+            ctx,
+            {
+                "mode": "docker_sandbox" if self.docker_image else "host_execution",
+                "docker_image": self.docker_image or "",
+                "exit_code": int(proc.returncode),
+                "duration_ms": dur_ms,
+                "timed_out": False,
+                "cpu_limit": self.cpus if self.docker_image else "host",
+                "memory_limit": self.memory if self.docker_image else "host",
+                "pids_limit": self.pids_limit if self.docker_image else 0,
+                "network": "none" if self.docker_image else "host",
+                "read_only_rootfs": bool(self.docker_image),
+                "ro_mounts_count": len(ro_mounts) if self.docker_image else 0,
+                "stdout_bytes": len(raw_stdout.encode("utf-8", errors="replace")),
+                "stderr_bytes": len(raw_stderr.encode("utf-8", errors="replace")),
+                "redacted_secrets": total_redacted,
+            },
+        )
+
+        out = safe_stdout + (("\n[stderr]\n" + safe_stderr) if safe_stderr else "")
         out = out.strip() or "(çıktı yok)"
         if len(out) > self.max_output_chars:
             out = out[: self.max_output_chars] + "\n...[kırpıldı]"
@@ -121,10 +327,11 @@ class ShellSandboxExtension:
         workdir = ctx.workdir
 
         def run_shell(command: str) -> str:
-            return self._run_cmd(workdir, command)
+            return self._run_cmd(workdir, command, ctx=ctx)
 
         desc = (
-            f"Workspace içinde Docker ({self.docker_image}) kabuk komutu çalıştır."
+            f"İzole Docker ({self.docker_image}) sandbox içinde kabuk komutu çalıştır "
+            f"(--network=none, --read-only, {self.cpus} CPU, {self.memory} RAM)."
             if self.docker_image
             else "Workspace içinde host execution kabuk komutu çalıştır (sandbox değil; allow_host_exec gerektirir)."
         )
@@ -152,8 +359,9 @@ class ShellSandboxExtension:
     def prompt_fragment(self) -> str:
         if self.docker_image:
             return (
-                f"run_shell her çağrıda Docker ({self.docker_image}) konteynerinde "
-                "ağsız ve zaman aşımı sınırlı çalışır."
+                f"run_shell her çağrıda tek kullanımlık Docker ({self.docker_image}) "
+                f"konteynerinde --network=none, --read-only kök, {self.cpus} CPU, "
+                f"{self.memory} RAM ve {self.timeout_s}s zaman aşımıyla çalışır."
             )
         return (
             "run_shell host execution modundadır (sandbox değildir, varsayılan kapalıdır); "

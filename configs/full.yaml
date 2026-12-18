@@ -56,6 +56,14 @@ web:
   allow_host_shell: false
   shell_docker_image: null
 
+sandbox:
+  # Docker tabanlı tek kullanımlık konteyner kotası (web.shell_docker_image ayarlandığında aktif)
+  timeout_s: 20
+  cpus: "1.0"
+  memory: "256m"
+  pids_limit: 64
+  tmpfs_size: "64m"
+
 filesystem:
   # İzin verilen ek kök klasörler (workspace her zaman rw olarak dahildir).
   # Örnek salt-okunur masaüstü bağlantısı:

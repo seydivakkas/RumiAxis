@@ -205,3 +205,23 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 ### Doğrulama
 - `tests/test_commit7_approval_and_trash.py` eklendi (4 yeni test: yazma yedeği + soft-delete + `undo_last_run` + `.agent_trash` kilidi, `auto` modda dahi `destructive` onay zorunluluğu + kritik yazma diff önizlemesi + sıfır telemetri sızıntısı, headless modda varsayılan silme engeli, REST `/undo` + Node.js `LiveRunPanelStore` `awaiting_approval` kontrolü).
 - `pytest -q`: **70/70 geçti**.
+
+---
+
+## Commit 8 — `feat: add Docker-backed ephemeral command sandbox`
+
+### ELI5 Özeti
+*Benzeri:* Kimya deneyini kendi mutfak tezgahında yapmak yerine, internetsiz, duvarları kilitli, su/elektrik kotası sınırlı ve iş bitince çöpe atılan tek kullanımlık bir laboratuvar kabininde yapmak — dışarıdaki masaüstü klasörüne de yalnızca cam arkasından (`:ro`) bakabilmek.
+
+### Eklenen Özellikler
+1. **Sertleştirilmiş Tek Kullanımlık Docker Sandbox (`src/rumiaxis/extensions/shell_sandbox.py`, `configs/full.yaml`, `src/rumiaxis/web/runtime.py`):**
+   - `docker_image` tanımlandığında konteyner `--rm`, `--network=none`, `--read-only` kök dosya sistemi, `--tmpfs /tmp:rw,noexec,nosuid,size=64m`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--cpus`, `--memory`, `--memory-swap` ve `--pids-limit` bayraklarıyla başlatılır.
+   - `FilesystemPolicy` içindeki ek kök klasörler (örn. `~/Desktop`) konteynere yalnızca salt okunur (`/mounts/<ad>:ro`) olarak bağlanır.
+   - Sert zaman aşımı (`timeout_s`) dolduğunda konteyner `docker rm -f` ile zorla temizlenir ve `TimeoutError` üretilir; `docker_image` yoksa `host_execution` varsayılan kapalı kalmaya devam eder.
+2. **Çıktı Gizlilik Filtresi ve Sandbox Telemetrisi (`shell_sandbox.py`, `hooks/tracer.py`, `live-run-panel.js`):**
+   - `redact_sensitive_output()` stdout/stderr içindeki API anahtarı (`sk-...`, `ghp_...`, `AKIA...`), `Bearer` token, PEM özel anahtar ve `KEY/TOKEN/PASSWORD=...` kalıplarını `[REDACTED]` ile maskeler.
+   - `sandbox.completed` olayı mevcut JSONL + WebSocket hattına ham çıktı/sır sızdırmadan çıkış kodu, süre (`duration_ms`), zaman aşımı, CPU/RAM/PID kotası, izolasyon bayrakları, stdout/stderr bayt boyutu ve maskelenen sır sayısını aktarır; sağ **Canlı** panelde **Sandbox Yürütme** kartı olarak görüntülenir.
+
+### Doğrulama
+- `tests/test_commit8_docker_sandbox.py` eklendi (4 yeni test: Docker sertleştirme bayrakları + `:ro` mountlar, gizli anahtar maskeleme + sıfır ham çıktı sızıntılı `sandbox.completed` telemetrisi, zaman aşımında `docker rm -f` temizliği, Node.js `LiveRunPanelStore` sandbox kartı).
+- `pytest -q`: **74/74 geçti**.

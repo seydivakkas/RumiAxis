@@ -148,6 +148,44 @@ class TracerHook(BaseHook):
             path_hash=path_hash,
         )
 
+    def log_sandbox_completed(
+        self,
+        step: int,
+        *,
+        mode: str,
+        docker_image: str = "",
+        exit_code: int = 0,
+        duration_ms: int = 0,
+        timed_out: bool = False,
+        cpu_limit: str = "host",
+        memory_limit: str = "host",
+        pids_limit: int = 0,
+        network: str = "host",
+        read_only_rootfs: bool = False,
+        ro_mounts_count: int = 0,
+        stdout_bytes: int = 0,
+        stderr_bytes: int = 0,
+        redacted_secrets: int = 0,
+    ) -> dict[str, Any]:
+        return self.log(
+            "sandbox.completed",
+            step=step,
+            mode=mode,
+            docker_image=docker_image,
+            exit_code=int(exit_code),
+            duration_ms=int(duration_ms),
+            timed_out=bool(timed_out),
+            cpu_limit=cpu_limit,
+            memory_limit=memory_limit,
+            pids_limit=int(pids_limit),
+            network=network,
+            read_only_rootfs=bool(read_only_rootfs),
+            ro_mounts_count=int(ro_mounts_count),
+            stdout_bytes=int(stdout_bytes),
+            stderr_bytes=int(stderr_bytes),
+            redacted_secrets=int(redacted_secrets),
+        )
+
     def on_run_start(self, ctx: RunContext, max_steps: int = 15) -> None:
         ctx.metadata["tracer"] = self
         self.log("run.started", step=0, max_steps=max_steps)
