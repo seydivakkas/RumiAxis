@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="RumiAxis Logo">
+  <defs>
+    <!-- Diagonal Royal Blue -> Warm Gold squircle backdrop -->
+    <linearGradient id="bgGrad" x1="12%" y1="8%" x2="88%" y2="92%">
+      <stop offset="0%" stop-color="#1E5BFF" />
+      <stop offset="32%" stop-color="#2952D9" />
+      <stop offset="62%" stop-color="#6B78A8" />
+      <stop offset="84%" stop-color="#DF9E38" />
+      <stop offset="100%" stop-color="#F7B731" />
+    </linearGradient>
+
+    <radialGradient id="topGlow" cx="22%" cy="18%" r="55%">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#1D4ED8" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="botGlow" cx="84%" cy="86%" r="52%">
+      <stop offset="0%" stop-color="#FDE047" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Orbital ring gradients -->
+    <linearGradient id="orbitGold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDE68A" stop-opacity="0.95" />
+      <stop offset="50%" stop-color="#FBBF24" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.95" />
+    </linearGradient>
+
+    <linearGradient id="orbitCyan" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92" />
+      <stop offset="55%" stop-color="#67E8F9" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#FDE68A" stop-opacity="0.85" />
+    </linearGradient>
+
+    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2.4" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <filter id="nodeGlow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="3.2" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <clipPath id="squircleClip">
+      <rect x="4" y="4" width="120" height="120" rx="28" ry="28" />
+    </clipPath>
+  </defs>
+
+  <!-- App Icon Squircle -->
+  <g clip-path="url(#squircleClip)">
+    <rect x="4" y="4" width="120" height="120" rx="28" ry="28" fill="url(#bgGrad)" />
+    <rect x="4" y="4" width="120" height="120" rx="28" ry="28" fill="url(#topGlow)" />
+    <rect x="4" y="4" width="120" height="120" rx="28" ry="28" fill="url(#botGlow)" />
+
+    <!-- Back half of orbital rings (behind dervish) -->
+    <g fill="none" stroke-linecap="round" opacity="0.6">
+      <path d="M 24 79 C 24 62, 54 51, 95 57" stroke="url(#orbitCyan)" stroke-width="2.4" />
+      <path d="M 33 93 C 23 76, 48 56, 89 53" stroke="url(#orbitGold)" stroke-width="2.2" />
+    </g>
+
+    <!-- Minimalist Continuous Line-Art Whirling Dervish (Semazen) -->
+    <g fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round" filter="url(#softGlow)">
+      <!-- Sikke (tall tilted hat) -->
+      <path
+        d="M 52 38 L 47 26.5 C 46.4 24.8, 48.2 22.8, 51.2 22.1 C 54.2 21.4, 56.8 22.2, 57.5 24 L 62.5 35.5"
+        stroke-width="3.2"
+      />
+      <!-- Hat brim / head contour -->
+      <path
+        d="M 51.5 38.5 C 55 37, 59 36, 62.5 35.5 C 65 37.5, 65.5 41.5, 63 44.2 C 60.5 46.6, 56.5 46.8, 54.5 44.6"
+        stroke-width="3.0"
+      />
+
+      <!-- Raised Left & Right Arms + Flowing Sleeves + Whirling Skirt (Tennure) -->
+      <path
+        d="M 54.5 44.6
+           C 48 45.5, 41 44.2, 34 40.5
+           C 31.2 39, 28.5 37.2, 26.5 35.2
+           M 31 39.2
+           C 33.2 44.2, 34.5 48.2, 34.2 52.8
+           C 42 52.2, 48.5 52.8, 53 55.8
+           C 57.5 59, 58 64.5, 53.2 69.2
+           C 46.5 75.5, 36.2 80.5, 35.8 89.2
+           C 35.5 96.2, 42.5 99.8, 49.5 98.2
+           C 52.5 103.5, 59.5 106.5, 65.5 104.2
+           C 72.5 101.6, 76.2 94.5, 76.4 87.2
+           C 76.7 76.5, 72.2 65.5, 73 56.2
+           C 79.5 52.5, 86.5 46.8, 91.8 39.6
+           C 93.8 36.8, 96.5 34.5, 99 33.8
+           M 63 44.2
+           C 70 44.8, 79 41.5, 86.2 35.5
+           C 89.2 33, 92.2 31.2, 95.8 30.8"
+        stroke-width="3.3"
+      />
+
+      <!-- Subtle inner whirl fold inside skirt -->
+      <path
+        d="M 49.5 98.2 C 55.5 96.2, 62.5 91.5, 66.2 83.5"
+        stroke-width="2.4"
+        opacity="0.88"
+      />
+    </g>
+
+    <!-- Front half of orbital rings (sweeping in front of the skirt) -->
+    <g fill="none" stroke-linecap="round" filter="url(#softGlow)">
+      <!-- Gold sweeping orbit -->
+      <path
+        d="M 24 79 C 34 99, 86 98, 102 74 C 106 67, 103 60, 95 57"
+        stroke="url(#orbitGold)"
+        stroke-width="2.8"
+      />
+      <!-- Cyan diagonal orbit -->
+      <path
+        d="M 89 53 C 102 52, 103 65, 90 79 C 73 96, 45 103, 33 93"
+        stroke="url(#orbitCyan)"
+        stroke-width="2.6"
+      />
+    </g>
+
+    <!-- Luminous Orbital Nodes -->
+    <g filter="url(#nodeGlow)">
+      <!-- Main white star-node in front -->
+      <circle cx="66" cy="89" r="4.2" fill="#FFFFFF" />
+      <!-- Cyan right node -->
+      <circle cx="102" cy="72" r="3.4" fill="#67E8F9" />
+      <!-- Gold left node -->
+      <circle cx="25" cy="79" r="3.2" fill="#FDE047" />
+      <!-- Subtle upper-left sparkle -->
+      <circle cx="36" cy="59" r="1.8" fill="#BAE6FD" opacity="0.9" />
+    </g>
+  </g>
+
+  <!-- Subtle glass rim -->
+  <rect
+    x="4.75"
+    y="4.75"
+    width="118.5"
+    height="118.5"
+    rx="27.25"
+    ry="27.25"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-opacity="0.18"
+    stroke-width="1.5"
+  />
+</svg>

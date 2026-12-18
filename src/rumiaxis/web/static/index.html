@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RumiAxis v2 — Goose UX Yerel Ajan Arayüzü</title>
+  <title>RumiAxis — Reliable Unified Modular Intelligence</title>
+  <link rel="icon" type="image/svg+xml" href="/static/rumiaxis-logo.svg" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <style>
@@ -61,35 +62,33 @@
   <header class="shrink-0 z-30 border-b border-slate-800/80 bg-[#0B101B]/95 backdrop-blur px-3 sm:px-4 py-2.5">
     <div class="flex items-center justify-between gap-2">
       <!-- Brand + Sidebar Toggle -->
-      <div class="flex items-center gap-2.5 min-w-0">
-        <button id="btn-toggle-sidebar" type="button" title="Sol Menüyü Aç/Kapat" class="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 transition">
+      <div class="flex items-center gap-2.5 min-w-0 shrink">
+        <button id="btn-toggle-sidebar" type="button" title="Sol Menüyü Aç/Kapat" class="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 transition shrink-0">
           <i data-lucide="panel-left" class="w-4 h-4"></i>
         </button>
-        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-500 flex items-center justify-center shrink-0">
-          <i data-lucide="cpu" class="w-4 h-4 text-slate-950"></i>
-        </div>
-        <div class="min-w-0">
+        <img src="/static/rumiaxis-logo.svg" alt="RumiAxis Logo" class="w-9 h-9 rounded-xl shadow-lg shadow-blue-500/20 shrink-0" />
+        <div class="min-w-0 overflow-hidden">
           <div class="flex items-center gap-2">
-            <h1 class="text-sm font-bold tracking-tight text-white">RumiAxis</h1>
-            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">v2 · Goose UX</span>
+            <h1 class="text-sm font-bold tracking-tight text-white whitespace-nowrap">RumiAxis</h1>
+            <span class="hidden xl:inline-flex whitespace-nowrap text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">v2 · Goose UX</span>
           </div>
-          <p class="hidden sm:block text-[11px] text-slate-400 truncate">Mini-SWE-agent · Pi · Goose</p>
+          <p class="hidden xl:block text-[11px] text-slate-400 truncate">Reliable Unified Modular Intelligence</p>
         </div>
       </div>
 
       <!-- Mode Switcher -->
-      <nav class="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800" aria-label="Arayüz Görünümleri">
-        <button id="tab-desktop" type="button" class="view-tab tab-active px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium border border-transparent transition flex items-center gap-1.5">
-          <i data-lucide="message-square" class="w-3.5 h-3.5"></i>
-          <span class="hidden md:inline">Goose Çalışma Alanı</span>
-          <span class="md:hidden">Sohbet</span>
+      <nav class="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800 shrink-0" aria-label="Arayüz Görünümleri">
+        <button id="tab-desktop" type="button" class="view-tab tab-active px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium border border-transparent transition flex items-center gap-1.5 whitespace-nowrap">
+          <i data-lucide="message-square" class="w-3.5 h-3.5 shrink-0"></i>
+          <span class="hidden lg:inline">Goose Çalışma Alanı</span>
+          <span class="lg:hidden">Sohbet</span>
         </button>
-        <button id="tab-tui" type="button" class="view-tab px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition flex items-center gap-1.5">
-          <i data-lucide="terminal" class="w-3.5 h-3.5"></i>
+        <button id="tab-tui" type="button" class="view-tab px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition flex items-center gap-1.5 whitespace-nowrap">
+          <i data-lucide="terminal" class="w-3.5 h-3.5 shrink-0"></i>
           <span class="hidden sm:inline">Terminal TUI</span>
         </button>
-        <button id="tab-blueprint" type="button" class="view-tab px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition flex items-center gap-1.5">
-          <i data-lucide="layers" class="w-3.5 h-3.5"></i>
+        <button id="tab-blueprint" type="button" class="view-tab px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-slate-200 border border-transparent transition flex items-center gap-1.5 whitespace-nowrap">
+          <i data-lucide="layers" class="w-3.5 h-3.5 shrink-0"></i>
           <span class="hidden sm:inline">Mimari &amp; Ablasyon</span>
         </button>
       </nav>

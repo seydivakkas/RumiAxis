@@ -205,9 +205,7 @@ function renderFeed() {
   if (!feed.length) {
     el.innerHTML = `
       <div class="flex items-start gap-2.5">
-        <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-cyan-400/20 to-indigo-500/20 border border-cyan-500/30 flex items-center justify-center shrink-0 mt-0.5">
-          <i data-lucide="cpu" class="w-3.5 h-3.5 text-cyan-300"></i>
-        </div>
+        <img src="/static/rumiaxis-logo.svg" alt="RumiAxis" class="w-7 h-7 rounded-lg shrink-0 mt-0.5 shadow-sm" />
         <div class="flex-1 text-xs sm:text-sm text-slate-200 leading-relaxed pt-1">
           Yeni oturum hazır. Sol menüden bir tarif seçebilir veya aşağıdan doğrudan görev yazabilirsiniz.
         </div>
@@ -228,9 +226,7 @@ function renderFeed() {
     if (item.type === 'assistant') {
       return `
         <div class="flex items-start gap-2.5">
-          <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-cyan-400/20 to-indigo-500/20 border border-cyan-500/30 flex items-center justify-center shrink-0 mt-0.5">
-            <i data-lucide="cpu" class="w-3.5 h-3.5 text-cyan-300"></i>
-          </div>
+          <img src="/static/rumiaxis-logo.svg" alt="RumiAxis" class="w-7 h-7 rounded-lg shrink-0 mt-0.5 shadow-sm" />
           <div class="flex-1 text-xs sm:text-sm text-slate-200 leading-relaxed pt-1">${formatAssistantText(item.text)}</div>
         </div>
       `;
