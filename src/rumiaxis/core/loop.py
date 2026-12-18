@@ -88,6 +88,9 @@ class AgentLoop:
                 for hook in self._all_hooks():
                     hook.after_llm(ctx, resp)
 
+                if ctx.status != "running":
+                    break
+
                 if not resp.tool_calls:
                     node = self.session.append(
                         "assistant",
@@ -144,6 +147,17 @@ class AgentLoop:
 
             if ctx.status == "running":
                 ctx.status = "max_steps"
+            elif ctx.status in ("budget_exhausted", "loop_escalated") and not final_text:
+                final_text = str(
+                    ctx.metadata.get("handoff_summary")
+                    or f"Görev güvenli biçimde durduruldu ({ctx.status})."
+                )
+                handoff_node = self.session.append(
+                    "assistant",
+                    {"role": "assistant", "content": final_text},
+                    meta={"stopped_by": ctx.status, "handoff": True},
+                )
+                self.ui.on_event(handoff_node)
         except Exception:
             ctx.status = "error"
             raise

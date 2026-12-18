@@ -16,6 +16,8 @@
       awaiting_approval: 'onay bekliyor',
       done: 'tamam',
       max_steps: 'adım sınırı',
+      budget_exhausted: 'bütçe doldu',
+      loop_escalated: 'döngü kesildi',
       escalated: 'eskalasyon',
       error: 'hata',
       cancelled: 'iptal',
@@ -234,6 +236,38 @@
           kind: 'policy',
           tone: allowed ? 'slate' : 'rose',
           summary: `${toolName} [${action}] · ${mount} · ${allowed ? 'izin verildi' : `reddedildi (${reason})`}`,
+          details: rec,
+        });
+        return true;
+      }
+
+      if (ev === 'budget.exhausted') {
+        this.running = false;
+        this.stoppedBy = 'budget_exhausted';
+        this.status = formatStatusLabel('budget_exhausted');
+        this.items.push({
+          key,
+          seq: rec.seq,
+          step,
+          kind: 'budget',
+          tone: 'amber',
+          summary: `Bütçe doldu (${rec.limit_type || 'limit'}) · ${rec.used_tokens || 0} tok`,
+          details: rec,
+        });
+        return true;
+      }
+
+      if (ev === 'loop.circuit_break') {
+        this.running = false;
+        this.stoppedBy = 'loop_escalated';
+        this.status = formatStatusLabel('loop_escalated');
+        this.items.push({
+          key,
+          seq: rec.seq,
+          step,
+          kind: 'circuit',
+          tone: 'rose',
+          summary: `Devre kesici · ${rec.tool || 'tool'} (${rec.reason || 'loop'})`,
           details: rec,
         });
         return true;

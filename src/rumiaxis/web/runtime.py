@@ -41,6 +41,7 @@ from rumiaxis.extensions.mcp_bridge import McpBridgeExtension
 from rumiaxis.extensions.memory_fts import MemoryExtension
 from rumiaxis.extensions.shell_sandbox import ShellSandboxExtension
 from rumiaxis.hooks.auditor import Auditor, AuditorHook
+from rumiaxis.hooks.budget_guard import BudgetGuardHook
 from rumiaxis.hooks.checkpoint import CheckpointHook
 from rumiaxis.hooks.code_auditor import CodeVerifierHook
 from rumiaxis.hooks.fault_injector import PROFILES, FaultInjectorHook
@@ -303,6 +304,8 @@ class WebSession:
     condition: str = "full"
     profile: str = "full"
     max_steps_override: int | None = None
+    max_tokens_override: int | None = None
+    max_wall_s_override: float | None = None
     active_recipe_id: str | None = None
     recipe_verify: list[dict[str, Any]] = field(default_factory=list)
     active_exts: set[str] = field(default_factory=lambda: {"fs_core", "memory_fts"})
@@ -872,9 +875,29 @@ class SessionManager:
                 aud_fail_closed = bool(aud_cfg.get("fail_closed", True))
                 aud_structured = bool(aud_cfg.get("structured_json", True))
 
-                hooks: list[Any] = [session.fault]
+                bud_cfg = self.cfg.get("budgets", {}) or {}
+                eff_max_tokens = session.max_tokens_override or bud_cfg.get("max_tokens")
+                eff_max_wall_s = session.max_wall_s_override or bud_cfg.get("max_wall_s")
+                hooks: list[Any] = [
+                    session.fault,
+                    BudgetGuardHook(
+                        max_steps=max_steps,
+                        max_tokens=int(eff_max_tokens) if eff_max_tokens else None,
+                        max_wall_s=float(eff_max_wall_s) if eff_max_wall_s else None,
+                        wm=wm,
+                        tracer=tracer,
+                    ),
+                ]
                 if flags["use_recovery"]:
-                    hooks.append(LoopGuardHook(max_repeat=int(rec_cfg.get("max_repeat", 3))))
+                    hooks.append(
+                        LoopGuardHook(
+                            max_repeat=int(rec_cfg.get("max_repeat", 3)),
+                            max_same_error=int(bud_cfg.get("max_same_error", 3)),
+                            max_loop_breaks=int(bud_cfg.get("max_loop_breaks", 2)),
+                            wm=wm,
+                            tracer=tracer,
+                        )
+                    )
                 if flags["use_auditor"]:
                     hooks.append(
                         CodeVerifierHook(
@@ -967,6 +990,8 @@ class SessionManager:
                 "done": "tamam",
                 "max_steps": "adım sınırı",
                 "escalated": "eskalasyon",
+                "budget_exhausted": "bütçe doldu",
+                "loop_escalated": "döngü kesildi",
             }
             with session.lock:
                 session.status = status_map.get(res.stopped_by, res.stopped_by)
@@ -1737,6 +1762,8 @@ class SessionManager:
             session.perm = recipe.perm
             session.active_exts = next_exts
             session.max_steps_override = recipe.max_steps
+            session.max_tokens_override = recipe.max_tokens
+            session.max_wall_s_override = recipe.max_wall_s
             session.active_recipe_id = recipe.id
             session.recipe_verify = list(rendered.verify)
             if rendered.plan:

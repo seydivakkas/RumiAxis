@@ -328,3 +328,24 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 ### Doğrulama
 - `tests/test_commit12_recipe_crud_preflight_verify.py` eklendi (3 yeni test: `POST/DELETE /api/recipes` + oturumdan tarif kaydetme + traversal engeli, dosya/Docker/sandbox preflight kontrolleri, `file_exists`/`py_compile`/`pytest` + `AuditorHook` `silent_wrong` ve `recipe.verified` telemetrisi).
 - `pytest -q`: **87/87 geçti** (`node --check` tüm JS dosyaları temiz).
+
+---
+
+## Commit 14 — `feat: add token/step budgets, loop detection, and circuit breakers`
+
+### ELI5 Özeti
+*Benzeri:* Bir koşucunun hem kronometresi hem de su matarası vardır; süre veya enerji bittiğinde bayılana kadar koşmak yerine durup *"Şuraya kadar geldim, bulduklarım bunlar"* der (`budget_exhausted`). Aynı kapıyı üç kez üst üste yanlış anahtarla zorladığında da sigorta atar (`loop_escalated`) ve boş yere vakit kaybetmeden insana devreder.
+
+### Eklenen Özellikler
+1. **Sert Bütçe Devre Kesicisi (`src/rumiaxis/hooks/budget_guard.py`, `core/loop.py`, `core/recipes.py`, `configs/full.yaml`):**
+   - `BudgetGuardHook`: Koşu ve tarif bazlı sert `max_steps`, `max_tokens` (toplam giriş+çıkış) ve `max_wall_s` (süre) sınırlarını denetler (`RecipeSpec` içine opsiyonel `max_tokens` ve `max_wall_s` eklendi).
+   - Limit dolduğunda `ctx.status = "budget_exhausted"` ile durur; tamamlanan/kalan HTN adımlarını ve korunan `art_XXX` artifact referanslarını içeren dürüst bir yarım-bulgu özetiyle kullanıcıya devreder ve `budget.exhausted` telemetrisi yazar.
+2. **İmza Tabanlı Döngü Kırıcı ve Tekrarlayan Hata Devre Kesicisi (`src/rumiaxis/hooks/loop_guard.py`):**
+   - `normalized_call_signature()`: Küçük 4B/8B modellerin yaptığı boşluk, büyük/küçük harf ve `./` farklarını tek imzada birleştirerek benzer argümanlı tekrarları yakalar.
+   - Önce `RecoveryHook`'a yeniden planlama fırsatı (`planning_loop`) verir; döngü devam ederse (`max_loop_breaks`) veya aynı araç üst üste `max_same_error` kez aynı hataya takılırsa `ctx.status = "loop_escalated"` ve `loop.circuit_break` telemetrisiyle devre kesiciyi açar.
+3. **Web Runtime ve Canlı Panel Entegrasyonu (`web/runtime.py`, `live-run-panel.js`):**
+   - `budget_exhausted` (`bütçe doldu`) ve `loop_escalated` (`döngü kesildi`) durumları hem oturum rozetinde hem sağ **Canlı** panelde çalışıyor durumunda takılı kalmadan net biçimde görüntülenir.
+
+### Doğrulama
+- `tests/test_commit14_budgets_and_circuit_breakers.py` eklendi (4 yeni test: `max_tokens` yarım bulgu devri + `budget.exhausted`, `max_wall_s` süre kesicisi, normalleştirilmiş benzer argüman döngüsü + üst üste aynı hata `loop_escalated` kesicisi, Node.js `LiveRunPanelStore` durum kapanışı).
+- `pytest -q`: **91/91 geçti** (`node --check` JS temiz).

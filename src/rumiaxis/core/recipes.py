@@ -105,6 +105,8 @@ class RecipeSpec:
     extensions: tuple[str, ...] = ()
     perm: str = "smart"
     max_steps: int | None = None
+    max_tokens: int | None = None
+    max_wall_s: float | None = None
     risk: str = "workspace_write"
     parameters: tuple[RecipeParam, ...] = ()
     plan: tuple[str, ...] = ()
@@ -141,6 +143,10 @@ class RecipeSpec:
 
         raw_max_steps = data.get("max_steps")
         max_steps = int(raw_max_steps) if raw_max_steps is not None and str(raw_max_steps).strip() else None
+        raw_max_tokens = data.get("max_tokens")
+        max_tokens = int(raw_max_tokens) if raw_max_tokens is not None and str(raw_max_tokens).strip() else None
+        raw_max_wall_s = data.get("max_wall_s")
+        max_wall_s = float(raw_max_wall_s) if raw_max_wall_s is not None and str(raw_max_wall_s).strip() else None
 
         raw_risk = str(data.get("risk") or "").strip().lower()
         if raw_risk in _VALID_RISKS:
@@ -171,6 +177,8 @@ class RecipeSpec:
             extensions=exts,
             perm=perm,
             max_steps=max_steps,
+            max_tokens=max_tokens,
+            max_wall_s=max_wall_s,
             risk=risk,
             parameters=tuple(params),
             plan=plan,
@@ -191,6 +199,8 @@ class RecipeSpec:
             "extensions": list(self.extensions),
             "perm": self.perm,
             "max_steps": self.max_steps,
+            "max_tokens": self.max_tokens,
+            "max_wall_s": self.max_wall_s,
             "risk": self.risk,
             "estimated_tokens": self.estimated_tokens,
             "parameters": [p.to_dict() for p in self.parameters],
@@ -365,6 +375,10 @@ def save_recipe(root: Path, payload: dict[str, Any]) -> RecipeSpec:
     }
     if spec.max_steps is not None:
         yaml_doc["max_steps"] = spec.max_steps
+    if spec.max_tokens is not None:
+        yaml_doc["max_tokens"] = spec.max_tokens
+    if spec.max_wall_s is not None:
+        yaml_doc["max_wall_s"] = spec.max_wall_s
     if spec.parameters:
         yaml_doc["parameters"] = [p.to_dict() for p in spec.parameters]
     if spec.plan:

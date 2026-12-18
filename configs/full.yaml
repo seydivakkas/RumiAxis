@@ -10,6 +10,12 @@ model:
 loop:
   max_steps: 25
 
+budgets:
+  max_tokens: 32000
+  max_wall_s: 300
+  max_same_error: 3
+  max_loop_breaks: 2
+
 storage:
   db_path: experiments/results/rumiaxis.db
   sessions_dir: experiments/results/sessions
