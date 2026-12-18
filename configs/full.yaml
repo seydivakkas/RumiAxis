@@ -34,6 +34,8 @@ auditor:
   structured_json: true
   readonly_tools:
     - read_file
+    - read_lines
+    - search_in_file
     - list_files
     - calculator
 

@@ -3,8 +3,14 @@ from __future__ import annotations
 import ast
 import operator
 from pathlib import Path
+from typing import Any
 
 from rumiaxis.core.interfaces import Hook, RunContext, ToolSpec
+from rumiaxis.memory.artifacts import (
+    ArtifactStore,
+    format_line_slice,
+    search_content_lines,
+)
 
 _OPS = {
     ast.Add: operator.add,
@@ -38,8 +44,12 @@ class FsCoreExtension:
     """Çalışma dizini (workdir) enjekte edilen izole temel araç paketi."""
 
     name = "fs_core"
-    summary = "Workspace içi dosya okuma, yazma, listeleme ve aritmetik hesaplama."
+    summary = "Workspace içi dosya okuma, satır aralığı/arama, yazma, listeleme ve hesaplama."
     always_active = True
+
+    def __init__(self, max_read_chars: int = 4000, max_slice_chars: int = 6000) -> None:
+        self.max_read_chars = max_read_chars
+        self.max_slice_chars = max_slice_chars
 
     def _safe_path(self, workdir: Path, rel: str) -> Path:
         base = workdir.resolve()
@@ -49,11 +59,81 @@ class FsCoreExtension:
             raise PermissionError("workspace dışına erişim yasak")
         return full
 
+    @staticmethod
+    def _lookup_artifact(ctx: RunContext, ref: str) -> tuple[ArtifactStore, str] | None:
+        store = ctx.metadata.get("artifact_store")
+        if not isinstance(store, ArtifactStore):
+            return None
+        clean = ref.strip()
+        if clean.startswith("artifact:") or clean.startswith("art_"):
+            if store.get(clean) is not None:
+                return store, clean
+        return None
+
     def tools(self, ctx: RunContext) -> list[ToolSpec]:
         workdir = ctx.workdir
+        max_read_chars = self.max_read_chars
+        max_slice_chars = self.max_slice_chars
 
         def read_file(path: str) -> str:
-            return self._safe_path(workdir, path).read_text(encoding="utf-8")[:4000]
+            text = self._safe_path(workdir, path).read_text(encoding="utf-8")
+            if len(text) <= max_read_chars:
+                return text
+            total_lines = len(text.splitlines())
+            return (
+                text[:max_read_chars]
+                + f"\n...[kırpıldı: toplam {total_lines} satır, {len(text)} karakter; "
+                "devamı için read_lines veya search_in_file kullan]"
+            )
+
+        def read_lines(path: str, start_line: int = 1, end_line: int = 50) -> str:
+            s_line = int(start_line)
+            e_line = int(end_line)
+            found = self._lookup_artifact(ctx, path)
+            if found is not None:
+                store, ref = found
+                return store.read_lines(
+                    ref,
+                    start_line=s_line,
+                    end_line=e_line,
+                    max_chars=max_slice_chars,
+                )
+            text = self._safe_path(workdir, path).read_text(encoding="utf-8")
+            return format_line_slice(
+                path,
+                text,
+                start_line=s_line,
+                end_line=e_line,
+                max_chars=max_slice_chars,
+            )
+
+        def search_in_file(
+            path: str,
+            query: str,
+            regex: bool = False,
+            max_matches: int = 30,
+        ) -> str:
+            limit = int(max_matches)
+            use_regex = bool(regex)
+            found = self._lookup_artifact(ctx, path)
+            if found is not None:
+                store, ref = found
+                return store.search(
+                    ref,
+                    query,
+                    regex=use_regex,
+                    max_matches=limit,
+                    max_chars=max_slice_chars,
+                )
+            text = self._safe_path(workdir, path).read_text(encoding="utf-8")
+            return search_content_lines(
+                path,
+                text,
+                query,
+                regex=use_regex,
+                max_matches=limit,
+                max_chars=max_slice_chars,
+            )
 
         def write_file(path: str, content: str) -> str:
             target = self._safe_path(workdir, path)
@@ -76,12 +156,47 @@ class FsCoreExtension:
         return [
             ToolSpec(
                 name="read_file",
-                description="Workspace içindeki bir dosyayı oku.",
+                description="Workspace içindeki bir dosyayı oku (büyük dosyalarda read_lines/search_in_file tercih et).",
                 parameters={
                     "properties": {"path": {"type": "string"}},
                     "required": ["path"],
                 },
                 fn=read_file,
+                risk="read_only",
+            ),
+            ToolSpec(
+                name="read_lines",
+                description="Dosya veya artifact (art_001) içinden belirtilen 1-tabanlı satır aralığını oku.",
+                parameters={
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Dosya yolu veya artifact ID (örn. art_001)",
+                        },
+                        "start_line": {"type": "integer", "default": 1},
+                        "end_line": {"type": "integer", "default": 50},
+                    },
+                    "required": ["path"],
+                },
+                fn=read_lines,
+                risk="read_only",
+            ),
+            ToolSpec(
+                name="search_in_file",
+                description="Dosya veya artifact (art_001) içinde anahtar kelime ya da regex ile satır ara.",
+                parameters={
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Dosya yolu veya artifact ID (örn. art_001)",
+                        },
+                        "query": {"type": "string", "description": "Aranacak metin veya regex"},
+                        "regex": {"type": "boolean", "default": False},
+                        "max_matches": {"type": "integer", "default": 30},
+                    },
+                    "required": ["path", "query"],
+                },
+                fn=search_in_file,
                 risk="read_only",
             ),
             ToolSpec(
@@ -120,4 +235,8 @@ class FsCoreExtension:
         return []
 
     def prompt_fragment(self) -> str:
-        return "Dosya işlemleri yalnızca workspace dizini içinde çalışır."
+        return (
+            "Dosya işlemleri yalnızca workspace dizini içinde çalışır. "
+            "Büyük veya yapısal (CSV/JSON/kod) dosyaları parça parça okumak için "
+            "read_lines ve search_in_file araçlarını (dosya yolu veya art_XXX ID ile) kullan."
+        )

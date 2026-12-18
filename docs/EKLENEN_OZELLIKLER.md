@@ -137,3 +137,26 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 | **Kullanıcı Deneyimi** | Sağ denetçide tekilleştirilmiş, oturum-izole, hata-dayanıklı **Canlı** performans sekmesi |
 | **Ölçüm Kalitesi** | 6 kontrollü + 3 kanıtlı mutabakat görevi ve mantıksal hata tetikleyicisi (`match_args`) |
 | **Kalite Güvencesi** | Toplam **58/58 geçen test** (Python + Node.js UI testi) |
+
+---
+
+## Commit 5 — `fix: preserve structured artifacts in WorkingMemoryHook`
+
+### ELI5 Özeti
+*Benzeri:* Pilotun elindeki uzun uçuş planını 120 karakterlik küçük bir post-it kağıdına özetleyip alt satırları yırtıp atmak yerine, post-it'in yanına *"Tam belge: Klasör `art_001`"* etiketini iliştirmek ve gerektiğinde sadece 50–80. satırlara bakabilmesini sağlamak.
+
+### Eklenen Özellikler
+1. **Yapısal Artifact Deposu (`src/rumiaxis/memory/artifacts.py`, `src/rumiaxis/memory/working.py`, `src/rumiaxis/state/schema.py`):**
+   - `ArtifactStore` ve `detect_artifact_kind()` eklendi: CSV/TSV, JSON/JSONL, kod dosyaları (`.py`, `.js`, `.ts`, `.yaml`, `.sql` vb.) ve `max_fact_chars` (120 krk) sınırını aşan uzun çıktılar kesilmeden `art_001`, `art_002` referans ID'leriyle saklanır.
+   - Kısa düz metin gözlemleri 120 karakterlik hafif özet olarak kalır; `TaskState.artifacts` yalnızca kompakt metadata (ID, yol, tür, satır sayısı, başlık/anahtar ipucu) taşır.
+2. **Kesintisiz Bellek Referansları (`src/rumiaxis/hooks/working_memory.py`):**
+   - `WorkingMemoryHook` sistem mesajında 120 karakterlik özet sınırını ve `[GÜVENİLMEYEN DOSYA GÖZLEMİ]` etiketini korurken, yapısal/uzun dosyalar için `artifact:art_XXX` referansını ekler.
+   - `read_file` çıktısı 4000 karakter sınırında kırpılmış olsa bile, `WorkingMemoryHook` workspace içi tam dosyayı güvenli biçimde `ArtifactStore`'a kaydeder ve `ctx.metadata["artifact_store"]` üzerinden araçlara açar.
+3. **Satır Aralığı ve Arama Araçları (`src/rumiaxis/extensions/fs_core.py`, `configs/full.yaml`):**
+   - `read_lines(path, start_line=1, end_line=50)` ve `search_in_file(path, query, regex=False, max_matches=30)` salt okunur (`read_only`) araçları eklendi; hem workspace dosya yollarını hem de `art_XXX` artifact ID'lerini destekler.
+   - `read_file` artık 4000 karakteri aşan dosyalarda sessiz kesme yerine açık kırpılma uyarısı (`...[kırpıldı: toplam X satır; devamı için read_lines veya search_in_file kullan]`) üretir.
+   - `Auditor` salt okunur araç listelerine (`configs/full.yaml`, `web/runtime.py`, `experiments/`) `read_lines` ve `search_in_file` eklendi.
+
+### Doğrulama
+- `tests/test_commit5_structured_artifacts.py` eklendi (4 yeni test: 120 krk özet + kesintisiz CSV/JSON/kod artifact saklama, >4000 krk büyük dosya `read_lines`/`search_in_file` + traversal engeli, tur budaması sonrası `AgentLoop` içinde `art_001` sorgulama, tür algılama kuralları).
+- `pytest -q`: **62/62 geçti**.

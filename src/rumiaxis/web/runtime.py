@@ -805,7 +805,8 @@ class SessionManager:
 
                 ro_names = set(
                     self.cfg.get("auditor", {}).get(
-                        "readonly_tools", ["read_file", "list_files", "calculator"]
+                        "readonly_tools",
+                        ["read_file", "read_lines", "search_in_file", "list_files", "calculator"],
                     )
                 )
                 ro_reg = registry.subset(ro_names)
@@ -986,7 +987,9 @@ class SessionManager:
             reg = ToolRegistry()
             for spec in FsCoreExtension().tools(ctx):
                 reg.add(spec)
-            ro_reg = reg.subset({"read_file", "list_files", "calculator"})
+            ro_reg = reg.subset(
+                {"read_file", "read_lines", "search_in_file", "list_files", "calculator"}
+            )
             llm = self._make_llm(session.model)
             auditor = Auditor(
                 llm,

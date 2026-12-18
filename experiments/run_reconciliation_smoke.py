@@ -111,7 +111,9 @@ def run_reconciliation_one(
         hooks.append(LoopGuardHook(max_repeat=3))
 
     if flags["use_auditor"]:
-        ro_reg = registry.subset({"read_file", "list_files", "calculator"})
+        ro_reg = registry.subset(
+            {"read_file", "read_lines", "search_in_file", "list_files", "calculator"}
+        )
         hooks.append(
             AuditorHook(
                 Auditor(llm, ro_reg, fail_closed=True, structured_json=True, tracer=tracer),
