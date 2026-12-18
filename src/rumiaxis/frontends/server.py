@@ -104,6 +104,10 @@ class ResumeSessionReq(BaseModel):
     guidance: str = ""
 
 
+class MemoryRuleReq(BaseModel):
+    text: str
+
+
 def _load_recipes(root: Path) -> list[dict[str, Any]]:
     return [r.to_dict() for r in load_recipes(root)]
 
@@ -209,6 +213,35 @@ def create_app(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"extensions": items}
+
+    @app.get("/api/memory/rules")
+    def list_memory_rules() -> dict[str, Any]:
+        return {"rules": manager.list_user_rules()}
+
+    @app.post("/api/memory/rules")
+    def create_memory_rule(req: MemoryRuleReq) -> dict[str, Any]:
+        try:
+            rule = manager.add_user_rule(req.text)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "rule": rule, "rules": manager.list_user_rules()}
+
+    @app.put("/api/memory/rules/{rule_id}")
+    def update_memory_rule(rule_id: int, req: MemoryRuleReq) -> dict[str, Any]:
+        try:
+            rule = manager.update_user_rule(rule_id, req.text)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if rule is None:
+            raise HTTPException(status_code=404, detail=f"Kural bulunamadı: {rule_id}")
+        return {"ok": True, "rule": rule, "rules": manager.list_user_rules()}
+
+    @app.delete("/api/memory/rules/{rule_id}")
+    def delete_memory_rule(rule_id: int) -> dict[str, Any]:
+        ok = manager.delete_user_rule(rule_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail=f"Kural bulunamadı: {rule_id}")
+        return {"ok": True, "deleted": rule_id, "rules": manager.list_user_rules()}
 
     @app.get("/api/memory/{tier}")
     def memory_query(

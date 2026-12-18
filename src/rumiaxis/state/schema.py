@@ -24,6 +24,7 @@ class TaskState(BaseModel):
     recent_results: list[str] = Field(default_factory=list)
     artifacts: dict[str, dict[str, Any]] = Field(default_factory=dict)
     tool_history: list[dict[str, Any]] = Field(default_factory=list)
+    compacted_summary: str = ""
     status: str = "running"  # running | paused | done | max_steps | escalated | budget_exhausted | loop_escalated
     prompt_tokens: int = 0
     completion_tokens: int = 0

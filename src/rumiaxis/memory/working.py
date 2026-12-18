@@ -63,6 +63,9 @@ class WorkingMemory:
             )
         else:
             lines.append("  (plan yok)")
+        if self.state.compacted_summary:
+            lines.append("SIKIŞTIRILMIŞ GEÇMİŞ (tamamlanan adımlar):")
+            lines.append(f"  {self.state.compacted_summary}")
         if self.state.facts:
             lines.append("OLGULAR:")
             lines.extend(f"  - {f}" for f in self.state.facts)

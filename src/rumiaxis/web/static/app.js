@@ -369,14 +369,88 @@ function renderMemoryItems(tier, items) {
       `<div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800 whitespace-pre-wrap break-words">${esc(line)}</div>`
     ).join('');
   } else if (tier === 'fts') {
-    const rows = items || [];
-    if (!rows.length) {
-      el.innerHTML = '<div class="text-[11px] text-slate-500">(kayıt yok)</div>';
-      return;
+    const rules = uiState.snapshot?.memory?.rules || [];
+    const rows = (items || []).filter(r => r.kind !== 'user_rule');
+    const rulesHtml = `
+      <div class="rounded-xl border border-indigo-500/35 bg-indigo-950/20 p-2 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-[10px] font-semibold uppercase tracking-wider text-indigo-300">Kullanıcı Kuralları (Sabit)</span>
+          <span class="text-[10px] font-mono text-slate-400">${rules.length} kural</span>
+        </div>
+        <div class="flex gap-1.5">
+          <input id="mem-rule-input" type="text" placeholder="Yeni tercih kuralı (örn. Yanıtları Türkçe kısa tut)" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-100 focus:outline-none focus:border-indigo-400" />
+          <button type="button" id="btn-add-mem-rule" class="px-2 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-slate-950 text-[11px] font-semibold">Ekle</button>
+        </div>
+        <div class="space-y-1.5">
+          ${rules.length ? rules.map(rule => `
+            <div class="flex items-center gap-1.5 bg-slate-900/90 border border-slate-800 rounded-lg px-2 py-1">
+              <input type="text" data-edit-rule-input="${esc(rule.id)}" value="${esc(rule.text)}" class="flex-1 bg-transparent text-[11px] text-slate-200 focus:outline-none" />
+              <button type="button" data-save-rule="${esc(rule.id)}" class="text-[10px] text-emerald-300 hover:text-emerald-200 font-semibold px-1">Kaydet</button>
+              <button type="button" data-del-rule="${esc(rule.id)}" class="text-xs text-slate-500 hover:text-rose-400 px-1">&times;</button>
+            </div>
+          `).join('') : '<div class="text-[10px] text-slate-500">Henüz kayıtlı kullanıcı kuralı yok.</div>'}
+        </div>
+      </div>
+    `;
+    const ftsHtml = rows.length
+      ? rows.map(r =>
+          `<div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800 font-mono text-[11px] break-words">[${esc(r.kind)}] ${esc(r.text)}</div>`
+        ).join('')
+      : '<div class="text-[11px] text-slate-500">(FTS5 bellek kaydı yok)</div>';
+    el.innerHTML = rulesHtml + ftsHtml;
+
+    const addBtn = el.querySelector('#btn-add-mem-rule');
+    const ruleInput = el.querySelector('#mem-rule-input');
+    if (addBtn && ruleInput) {
+      addBtn.addEventListener('click', async () => {
+        const text = ruleInput.value.trim();
+        if (!text) return;
+        try {
+          const res = await apiFetch('/api/memory/rules', {
+            method: 'POST',
+            body: JSON.stringify({ text }),
+          });
+          if (uiState.snapshot?.memory) uiState.snapshot.memory.rules = res.rules || [];
+          renderMemory();
+          showToast('Kullanıcı kuralı eklendi');
+        } catch (err) {
+          showToast(err.message || 'Kural eklenemedi');
+        }
+      });
     }
-    el.innerHTML = rows.map(r =>
-      `<div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800 font-mono text-[11px] break-words">[${esc(r.kind)}] ${esc(r.text)}</div>`
-    ).join('');
+    el.querySelectorAll('[data-save-rule]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.saveRule;
+        const inp = el.querySelector(`[data-edit-rule-input="${id}"]`);
+        if (!inp) return;
+        try {
+          const res = await apiFetch(`/api/memory/rules/${encodeURIComponent(id)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ text: inp.value }),
+          });
+          if (uiState.snapshot?.memory) uiState.snapshot.memory.rules = res.rules || [];
+          renderMemory();
+          showToast('Kural güncellendi');
+        } catch (err) {
+          showToast(err.message || 'Kural güncellenemedi');
+        }
+      });
+    });
+    el.querySelectorAll('[data-del-rule]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.delRule;
+        try {
+          const res = await apiFetch(`/api/memory/rules/${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+          });
+          if (uiState.snapshot?.memory) uiState.snapshot.memory.rules = res.rules || [];
+          renderMemory();
+          showToast('Kural silindi');
+        } catch (err) {
+          showToast(err.message || 'Kural silinemedi');
+        }
+      });
+    });
   } else {
     const eps = items || [];
     if (!eps.length) {

@@ -963,7 +963,20 @@ class SessionManager:
                         )
                     )
                 if flags["use_memory"] and store is not None:
-                    hooks.append(WorkingMemoryHook(wm, keep_last_turns=keep_turns))
+                    compact_thr = int(
+                        self.cfg.get("memory", {}).get("compact_threshold_tokens", 5200)
+                    )
+                    hooks.append(
+                        WorkingMemoryHook(
+                            wm,
+                            keep_last_turns=keep_turns,
+                            compact_threshold_tokens=compact_thr,
+                            user_rules_provider=lambda: [
+                                r["text"] for r in self.list_user_rules()
+                            ],
+                            tracer=tracer,
+                        )
+                    )
                     hooks.append(
                         CheckpointHook(
                             store,
@@ -1411,6 +1424,34 @@ class SessionManager:
 
         self.hub.publish_snapshot(session)
         return self.build_snapshot(session)
+
+    def list_user_rules(self, limit: int = 50) -> list[dict[str, Any]]:
+        pm = PersistentMemory(self.db_path)
+        try:
+            return pm.list_rules(limit=limit)
+        finally:
+            pm.close()
+
+    def add_user_rule(self, text: str) -> dict[str, Any]:
+        pm = PersistentMemory(self.db_path)
+        try:
+            return pm.add_rule(text)
+        finally:
+            pm.close()
+
+    def update_user_rule(self, rule_id: int, text: str) -> dict[str, Any] | None:
+        pm = PersistentMemory(self.db_path)
+        try:
+            return pm.update_rule(rule_id, text)
+        finally:
+            pm.close()
+
+    def delete_user_rule(self, rule_id: int) -> bool:
+        pm = PersistentMemory(self.db_path)
+        try:
+            return pm.delete_rule(rule_id)
+        finally:
+            pm.close()
 
     def _read_fts_memories(self, limit: int = 20) -> list[dict[str, str]]:
         try:
@@ -2030,6 +2071,7 @@ class SessionManager:
 
         fts_rows = self._read_fts_memories(20)
         episodic_rows = self._read_episodic_memories(10)
+        user_rules = self.list_user_rules(50)
         undoable_runs = TrashManager(self.workspace_dir).pending_undo_runs()
 
         return {
@@ -2041,6 +2083,7 @@ class SessionManager:
             "memory": {
                 "working": working_lines,
                 "fts": fts_rows,
+                "rules": user_rules,
                 "episodic": episodic_rows,
             },
             "extensions": exts_out,

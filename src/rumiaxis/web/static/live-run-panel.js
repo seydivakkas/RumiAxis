@@ -242,6 +242,19 @@
         return true;
       }
 
+      if (ev === 'context.compacted') {
+        this.items.push({
+          key,
+          seq: rec.seq,
+          step,
+          kind: 'compaction',
+          tone: 'indigo',
+          summary: `Bağlam sıkıştırıldı · ${rec.before_tokens || 0}→${rec.after_tokens || 0} tok (${rec.artifact_count || 0} artifact korundu)`,
+          details: rec,
+        });
+        return true;
+      }
+
       if (ev === 'run.paused') {
         this.running = false;
         this.stoppedBy = 'paused';

@@ -370,3 +370,22 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 ### Doğrulama
 - `tests/test_commit13_checkpoints_resume_replay.py` eklendi (2 kapsamlı uçtan uca test: duraklatma → SQLite + disk artifact yeniden yükleme → kaldığı adımdan devam → deterministik replay + `up_to_step`; REST `/pause`, `/resume`, `/checkpoints`, `/replay` akışı).
 - `pytest -q`: **93/93 geçti** (`node --check` JS temiz).
+
+---
+
+## Commit 15 — `feat: add context compaction and user-editable memory_fts rules`
+
+### ELI5 Özeti
+*Benzeri:* Masanın üstü eski kağıtlarla dolunca (8K bağlam bütçesi) biten eski işleri tek bir kısa klasör özetine sıkıştırıp kaldırmak (`compaction`), ama duvarındaki sabit altın kuralları (*"Türkçe kısa yaz"*, *"Onaysız silme yapma"*) ve tam belgelerin dosya numaralarını (`art_001`) masadan asla kaldırmamak; üstelik o kuralları istediğin zaman kendin ekleyip silebilmek.
+
+### Eklenen Özellikler
+1. **Bağlam Sıkıştırma (`hooks/working_memory.py`, `memory/working.py`, `state/schema.py`, `live-run-panel.js`):**
+   - Tahmini bağlam tokenı eşiği (`compact_threshold_tokens=5200`) aştığında eski turları ve tamamlanan HTN alt görevlerini `TaskState.compacted_summary` içinde özetler; uzun araç çıktıları sıkıştırılırken **sabit kullanıcı kuralları** ve **`art_XXX` artifact ID'leri** korunur.
+   - `context.compacted` telemetri olayı (`before_tokens`, `after_tokens`, `artifact_count`, `pinned_rules_count`) JSONL + Canlı panele yayınlanır.
+2. **Denetlenebilir, Kullanıcı Düzenleyebilir Hafıza Kuralları (`memory/persistent.py`, `web/runtime.py`, `frontends/server.py`, `app.js`):**
+   - `PersistentMemory` üzerine `kind="user_rule"` CRUD katmanı (`list_rules`, `add_rule`, `update_rule`, `delete_rule`) ve `sanitize_user_rule()` koruması (ham dosya içeriği/çok satırlı döküm ve gizli anahtarları engeller) eklendi.
+   - `GET/POST/PUT/DELETE /api/memory/rules` uçları eklendi; aktif kurallar her LLM çağrısında sistem mesajına sabit blok olarak enjekte edilir ve sağ denetçideki **Bellek → FTS5** sekmesinden eklenip düzenlenip silinebilir.
+
+### Doğrulama
+- `tests/test_commit15_compaction_and_user_rules.py` eklendi (3 yeni test: bağlam sıkıştırma + token düşüşü + sabit kural ve `art_001` korunumu + `context.compacted` telemetrisi, ham dosya/sır kural reddi, REST `/api/memory/rules` CRUD + FTS5 senkronizasyonu).
+- `pytest -q`: **96/96 geçti** (`node --check` tüm JS dosyaları temiz).
