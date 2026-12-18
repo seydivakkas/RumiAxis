@@ -56,6 +56,16 @@ web:
   allow_host_shell: false
   shell_docker_image: null
 
+filesystem:
+  # İzin verilen ek kök klasörler (workspace her zaman rw olarak dahildir).
+  # Örnek salt-okunur masaüstü bağlantısı:
+  #   - name: desktop
+  #     path: "~/Desktop"
+  #     mode: ro
+  mounts: []
+  block_sensitive: true
+  extra_blocked_patterns: []
+
 mcp_servers:
   - name: mcp_git
     summary: Harici stdio MCP sunucusu (git)

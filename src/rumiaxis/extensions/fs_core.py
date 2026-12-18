@@ -5,6 +5,7 @@ import operator
 from pathlib import Path
 from typing import Any
 
+from rumiaxis.core.fs_policy import FilesystemPolicy
 from rumiaxis.core.interfaces import Hook, RunContext, ToolSpec
 from rumiaxis.memory.artifacts import (
     ArtifactStore,
@@ -41,23 +42,30 @@ def _safe_eval_expr(expr: str) -> float | int:
 
 
 class FsCoreExtension:
-    """Çalışma dizini (workdir) enjekte edilen izole temel araç paketi."""
+    """Kapsamlı FilesystemPolicy korumalı temel dosya ve hesaplama araç paketi."""
 
     name = "fs_core"
-    summary = "Workspace içi dosya okuma, satır aralığı/arama, yazma, listeleme ve hesaplama."
+    summary = "İzinli köklerde dosya okuma, satır aralığı/arama, yazma, listeleme ve hesaplama."
     always_active = True
 
-    def __init__(self, max_read_chars: int = 4000, max_slice_chars: int = 6000) -> None:
+    def __init__(
+        self,
+        max_read_chars: int = 4000,
+        max_slice_chars: int = 6000,
+        policy: FilesystemPolicy | None = None,
+    ) -> None:
         self.max_read_chars = max_read_chars
         self.max_slice_chars = max_slice_chars
+        self.policy = policy
+
+    def _effective_policy(self, ctx: RunContext) -> FilesystemPolicy:
+        pol = self.policy if self.policy is not None else FilesystemPolicy.for_workspace(ctx.workdir)
+        ctx.metadata["fs_policy"] = pol
+        return pol
 
     def _safe_path(self, workdir: Path, rel: str) -> Path:
-        base = workdir.resolve()
-        base.mkdir(parents=True, exist_ok=True)
-        full = (base / rel).resolve()
-        if base not in full.parents and full != base:
-            raise PermissionError("workspace dışına erişim yasak")
-        return full
+        pol = self.policy if self.policy is not None else FilesystemPolicy.for_workspace(workdir)
+        return pol.authorize(rel, action="read", tool="fs_core")
 
     @staticmethod
     def _lookup_artifact(ctx: RunContext, ref: str) -> tuple[ArtifactStore, str] | None:
@@ -71,12 +79,13 @@ class FsCoreExtension:
         return None
 
     def tools(self, ctx: RunContext) -> list[ToolSpec]:
-        workdir = ctx.workdir
+        policy = self._effective_policy(ctx)
         max_read_chars = self.max_read_chars
         max_slice_chars = self.max_slice_chars
 
         def read_file(path: str) -> str:
-            text = self._safe_path(workdir, path).read_text(encoding="utf-8")
+            target = policy.authorize(path, action="read", tool="read_file", ctx=ctx)
+            text = target.read_text(encoding="utf-8")
             if len(text) <= max_read_chars:
                 return text
             total_lines = len(text.splitlines())
@@ -98,7 +107,8 @@ class FsCoreExtension:
                     end_line=e_line,
                     max_chars=max_slice_chars,
                 )
-            text = self._safe_path(workdir, path).read_text(encoding="utf-8")
+            target = policy.authorize(path, action="read", tool="read_lines", ctx=ctx)
+            text = target.read_text(encoding="utf-8")
             return format_line_slice(
                 path,
                 text,
@@ -125,7 +135,8 @@ class FsCoreExtension:
                     max_matches=limit,
                     max_chars=max_slice_chars,
                 )
-            text = self._safe_path(workdir, path).read_text(encoding="utf-8")
+            target = policy.authorize(path, action="read", tool="search_in_file", ctx=ctx)
+            text = target.read_text(encoding="utf-8")
             return search_content_lines(
                 path,
                 text,
@@ -136,16 +147,40 @@ class FsCoreExtension:
             )
 
         def write_file(path: str, content: str) -> str:
-            target = self._safe_path(workdir, path)
+            target = policy.authorize(path, action="write", tool="write_file", ctx=ctx)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
             return f"{len(content)} karakter yazıldı"
 
-        def list_files() -> list[str]:
-            base = workdir.resolve()
-            if not base.exists():
+        def list_files(path: str = "") -> list[str]:
+            req = (path or "").strip()
+            target_dir = policy.authorize(
+                req or ".", action="list", tool="list_files", ctx=ctx
+            )
+            if not target_dir.exists() or not target_dir.is_dir():
                 return []
-            return sorted(str(p.relative_to(base)) for p in base.rglob("*") if p.is_file())
+            decision = policy.evaluate(req or ".", action="list")
+            mount_prefix = (
+                f"@{decision.mount}/"
+                if decision.mount and decision.mount not in ("workspace", "outside")
+                else ""
+            )
+            results: list[str] = []
+            for p in target_dir.rglob("*"):
+                if not p.is_file():
+                    continue
+                if p.is_symlink():
+                    try:
+                        real_p = p.resolve(strict=False)
+                        if not policy._is_within(real_p, target_dir):
+                            continue
+                    except OSError:
+                        continue
+                rel_str = str(p.relative_to(target_dir))
+                if policy.is_sensitive_path(rel_str, p) is not None:
+                    continue
+                results.append(f"{mount_prefix}{rel_str}" if mount_prefix else rel_str)
+            return sorted(results)
 
         def calculator(expression: str) -> str:
             val = _safe_eval_expr(expression)
@@ -156,7 +191,7 @@ class FsCoreExtension:
         return [
             ToolSpec(
                 name="read_file",
-                description="Workspace içindeki bir dosyayı oku (büyük dosyalarda read_lines/search_in_file tercih et).",
+                description="İzinli bir kökteki dosyayı oku (büyük dosyalarda read_lines/search_in_file tercih et).",
                 parameters={
                     "properties": {"path": {"type": "string"}},
                     "required": ["path"],
@@ -171,7 +206,7 @@ class FsCoreExtension:
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "Dosya yolu veya artifact ID (örn. art_001)",
+                            "description": "Dosya yolu, @mount/yol veya artifact ID (örn. art_001)",
                         },
                         "start_line": {"type": "integer", "default": 1},
                         "end_line": {"type": "integer", "default": 50},
@@ -188,7 +223,7 @@ class FsCoreExtension:
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "Dosya yolu veya artifact ID (örn. art_001)",
+                            "description": "Dosya yolu, @mount/yol veya artifact ID (örn. art_001)",
                         },
                         "query": {"type": "string", "description": "Aranacak metin veya regex"},
                         "regex": {"type": "boolean", "default": False},
@@ -201,7 +236,7 @@ class FsCoreExtension:
             ),
             ToolSpec(
                 name="write_file",
-                description="Workspace içine dosya yaz.",
+                description="Yazma izinli (rw) workspace içine dosya yaz.",
                 parameters={
                     "properties": {
                         "path": {"type": "string"},
@@ -214,8 +249,17 @@ class FsCoreExtension:
             ),
             ToolSpec(
                 name="list_files",
-                description="Workspace içindeki dosyaları listele.",
-                parameters={"properties": {}, "required": []},
+                description="Workspace veya izinli bir mount (@desktop vb.) içindeki dosyaları listele.",
+                parameters={
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Opsiyonel alt dizin veya @mount adı (varsayılan: workspace)",
+                            "default": "",
+                        }
+                    },
+                    "required": [],
+                },
                 fn=list_files,
                 risk="read_only",
             ),
@@ -235,8 +279,13 @@ class FsCoreExtension:
         return []
 
     def prompt_fragment(self) -> str:
+        mount_note = (
+            f"İzinli dosya kökleri: {self.policy.describe_mounts()} (ek kökler için @ad/yol). "
+            if self.policy is not None and len(self.policy.mounts) > 1
+            else "Dosya işlemleri yalnızca workspace dizini içinde çalışır. "
+        )
         return (
-            "Dosya işlemleri yalnızca workspace dizini içinde çalışır. "
+            f"{mount_note}"
             "Büyük veya yapısal (CSV/JSON/kod) dosyaları parça parça okumak için "
             "read_lines ve search_in_file araçlarını (dosya yolu veya art_XXX ID ile) kullan."
         )

@@ -60,12 +60,20 @@ class WorkingMemoryHook(BaseHook):
         ctx.metadata["artifact_store"] = self.wm.artifacts
 
     @staticmethod
-    def _resolve_uncut_workspace_text(workdir: Path, rel_path: str, tool_output: str) -> str:
-        """read_file çıktısı 4000 krk sınırından kırpıldıysa dosyayı workspace içinden tam okur."""
+    def _resolve_uncut_workspace_text(
+        ctx: RunContext, rel_path: str, tool_output: str
+    ) -> str:
+        """read_file çıktısı 4000 krk sınırından kırpıldıysa izin politikası üzerinden tam okur."""
         if _TRUNCATION_MARKER not in tool_output:
             return tool_output
         try:
-            base = workdir.resolve()
+            policy = ctx.metadata.get("fs_policy")
+            if policy is not None:
+                decision = policy.evaluate(rel_path, action="read")
+                if decision.allowed and decision.resolved_path and decision.resolved_path.is_file():
+                    return decision.resolved_path.read_text(encoding="utf-8")
+                return tool_output
+            base = ctx.workdir.resolve()
             full = (base / rel_path).resolve()
             if (base in full.parents or full == base) and full.is_file():
                 return full.read_text(encoding="utf-8")
@@ -135,7 +143,7 @@ class WorkingMemoryHook(BaseHook):
                 path = str(call.arguments.get("path", "")).strip()
                 if path:
                     full_text = self._resolve_uncut_workspace_text(
-                        ctx.workdir, path, result.output
+                        ctx, path, result.output
                     )
                     rec = self._upsert_file_fact(path, full_text, written=False)
             elif call.name == "write_file":

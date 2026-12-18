@@ -208,6 +208,24 @@
         return true;
       }
 
+      if (ev === 'path_policy_decision') {
+        const allowed = rec.decision === 'allow';
+        const reason = String(rec.reason || (allowed ? 'ok' : 'denied'));
+        const mount = String(rec.mount || 'outside');
+        const toolName = String(rec.tool || 'fs');
+        const action = String(rec.action || 'read');
+        this.items.push({
+          key,
+          seq: rec.seq,
+          step,
+          kind: 'policy',
+          tone: allowed ? 'slate' : 'rose',
+          summary: `${toolName} [${action}] · ${mount} · ${allowed ? 'izin verildi' : `reddedildi (${reason})`}`,
+          details: rec,
+        });
+        return true;
+      }
+
       if (ev === 'fault.injected') {
         this.totals.faults += 1;
         const kindLabel = rec.kind === 'timeout' ? 'Geçici hata' : `Enjekte hata (${rec.kind || 'fault'})`;

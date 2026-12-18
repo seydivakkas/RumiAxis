@@ -124,7 +124,32 @@ class TracerHook(BaseHook):
             retry=bool(retry),
         )
 
+    def log_path_policy_decision(
+        self,
+        step: int,
+        *,
+        tool: str,
+        action: str,
+        decision: str,
+        mount: str,
+        mode: str,
+        reason: str,
+        path_hash: str,
+    ) -> dict[str, Any]:
+        return self.log(
+            "path_policy_decision",
+            step=step,
+            tool=tool,
+            action=action,
+            decision=decision,
+            mount=mount,
+            mode=mode,
+            reason=reason,
+            path_hash=path_hash,
+        )
+
     def on_run_start(self, ctx: RunContext, max_steps: int = 15) -> None:
+        ctx.metadata["tracer"] = self
         self.log("run.started", step=0, max_steps=max_steps)
 
     def on_run_end(self, ctx: RunContext, stopped_by: str, wall_s: float = 0.0) -> None:

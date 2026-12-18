@@ -14,6 +14,7 @@ from typing import Any, Callable, Literal
 import yaml
 
 from rumiaxis.core.extensions import ExtensionManager
+from rumiaxis.core.fs_policy import FilesystemPolicy
 from rumiaxis.core.interfaces import (
     BaseHook,
     LLMClient,
@@ -408,8 +409,11 @@ class SessionManager:
         dummy_wm = WorkingMemory(dummy_state)
         dummy_pm = PersistentMemory(":memory:")
         try:
+            fs_policy = FilesystemPolicy.from_config(
+                self.workspace_dir, self.cfg.get("filesystem")
+            )
             builtins = [
-                FsCoreExtension(),
+                FsCoreExtension(policy=fs_policy),
                 MemoryExtension(dummy_wm, dummy_pm),
                 ShellSandboxExtension(
                     docker_image=self.shell_docker_image,
@@ -773,9 +777,12 @@ class SessionManager:
                     else None
                 )
 
+                fs_policy = FilesystemPolicy.from_config(
+                    self.workspace_dir, self.cfg.get("filesystem")
+                )
                 registry = ToolRegistry()
                 ext_mgr = ExtensionManager(ctx, registry)
-                ext_mgr.register(FsCoreExtension())
+                ext_mgr.register(FsCoreExtension(policy=fs_policy))
                 if flags["use_memory"] and pm is not None:
                     ext_mgr.register(MemoryExtension(wm, pm))
                 ext_mgr.register(
@@ -985,7 +992,10 @@ class SessionManager:
 
             ctx = RunContext(run_id=session.id, goal=session.state.goal, workdir=self.workspace_dir)
             reg = ToolRegistry()
-            for spec in FsCoreExtension().tools(ctx):
+            fs_policy = FilesystemPolicy.from_config(
+                self.workspace_dir, self.cfg.get("filesystem")
+            )
+            for spec in FsCoreExtension(policy=fs_policy).tools(ctx):
                 reg.add(spec)
             ro_reg = reg.subset(
                 {"read_file", "read_lines", "search_in_file", "list_files", "calculator"}

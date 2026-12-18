@@ -160,3 +160,25 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 ### Doğrulama
 - `tests/test_commit5_structured_artifacts.py` eklendi (4 yeni test: 120 krk özet + kesintisiz CSV/JSON/kod artifact saklama, >4000 krk büyük dosya `read_lines`/`search_in_file` + traversal engeli, tur budaması sonrası `AgentLoop` içinde `art_001` sorgulama, tür algılama kuralları).
 - `pytest -q`: **62/62 geçti**.
+
+---
+
+## Commit 6 — `feat: add scoped filesystem policy and read-only mounts`
+
+### ELI5 Özeti
+*Benzeri:* Eve gelen tamirciye tüm evin anahtarını vermek yerine sadece çalışma odasına girip düzenleme izni vermek, masaüstüne yalnızca *"bakabilirsin ama dokunamazsın"* (salt okunur) izni tanımak ve kasa odasını (`.env`, `~/.ssh`, tarayıcı şifreleri) tamamen kilitli tutmak — üstelik kapıya her dokunuşu gizli bilgi sızdırmadan deftere yazmak.
+
+### Eklenen Özellikler
+1. **Kapsamlı Dosya Sistemi Politikası (`src/rumiaxis/core/fs_policy.py`):**
+   - `FilesystemPolicy` ve `MountSpec`: Proje çalışma klasörünü (`workspace`) `rw`, yapılandırılabilir ek kök klasörleri (örn. `desktop: ~/Desktop`, `mode: ro`) salt okunur veya yazılabilir olarak bağlar (`@desktop/dosya.txt`, `desktop:dosya.txt` veya mutlak yol desteği).
+   - **Path Traversal & Symlink Kaçışı Koruması:** `../` içeren yollar (`path_traversal`) ve kök dışına çıkan dosya/dizin symlink'leri (`symlink_escape`) ara dizinler dahil taranarak engellenir; yalnızca mount içi güvenli symlink'lere izin verilir.
+   - **Hassas Dosya & Profil Engelleme Listesi (`sensitive_path`):** `.env`, `.env.*`, `*.pem`/`*.key`, `~/.ssh`, `.gnupg`, `.aws`, `.kube`, Chrome/Edge/Brave/Firefox kullanıcı profilleri ve işletim sistemi anahtarlıkları (`Keychains`, `Credentials`, `Protect`, `Vault`) hem erişimde engellenir hem `list_files` çıktısından gizlenir.
+2. **Merkezi Araç Entegrasyonu ve Konfigürasyon (`src/rumiaxis/extensions/fs_core.py`, `configs/full.yaml`, `src/rumiaxis/web/runtime.py`, `src/rumiaxis/hooks/working_memory.py`):**
+   - `read_file`, `read_lines`, `search_in_file`, `write_file` ve `list_files` araçlarının tamamı `FilesystemPolicy.authorize()` üzerinden geçer; `ro` mountlara yazma `read_only_mount` ile reddedilir.
+   - `configs/full.yaml` içine `filesystem:` (`mounts: []`, `block_sensitive: true`, `extra_blocked_patterns: []`) bölümü eklendi.
+3. **Gizlilik Korumalı Politika Telemetrisi (`src/rumiaxis/hooks/tracer.py`, `src/rumiaxis/web/static/live-run-panel.js`):**
+   - Her dosya erişim kararı (`allow` | `deny`) mevcut JSONL + WebSocket hattına `path_policy_decision` olayı (`tool`, `action`, `decision`, `mount`, `mode`, `reason`, `path_hash`) olarak ham yol ve içerik sızdırmadan yazılır; sağ **Canlı** panelde görünür.
+
+### Doğrulama
+- `tests/test_commit6_fs_policy.py` eklendi (4 yeni test: `ro`/`rw` mount sınırları, path traversal + gerçek OS symlink kaçışı, `.env`/`.ssh`/tarayıcı profili/anahtarlık engeli, `path_policy_decision` telemetri + sıfır içerik/yol sızıntısı).
+- `pytest -q`: **66/66 geçti**.
