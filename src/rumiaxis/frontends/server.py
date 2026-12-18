@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from rumiaxis.core.interfaces import LLMClient
+from rumiaxis.core.profiles import list_profiles
 from rumiaxis.web.runtime import BusyError, SessionManager
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "static"
@@ -24,6 +25,7 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "static"
 class CreateSessionReq(BaseModel):
     model: str | None = None
     perm: str = "smart"
+    profile: str | None = None
 
 
 class SendMessageReq(BaseModel):
@@ -204,13 +206,20 @@ def create_app(
             uploaded.append(rel)
         return {"uploaded": uploaded, "files": manager.list_workspace_files()}
 
+    @app.get("/api/profiles")
+    def get_profiles() -> dict[str, Any]:
+        return {"profiles": list_profiles()}
+
     @app.get("/api/sessions")
     def list_sessions() -> dict[str, Any]:
         return {"sessions": manager.list_sessions()}
 
     @app.post("/api/sessions")
     def create_session(req: CreateSessionReq) -> dict[str, Any]:
-        sess = manager.create(model=req.model, perm=req.perm)
+        try:
+            sess = manager.create(model=req.model, perm=req.perm, profile=req.profile)
+        except KeyError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return manager.build_snapshot(sess)
 
     @app.get("/api/sessions/{session_id}")

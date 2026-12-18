@@ -151,6 +151,14 @@ class WorkingMemoryHook(BaseHook):
                 content = str(call.arguments.get("content", ""))
                 if path:
                     rec = self._upsert_file_fact(path, content, written=True)
+            elif call.name == "apply_patch":
+                path = str(call.arguments.get("path", "")).strip()
+                if path:
+                    patched = self._resolve_uncut_workspace_text(
+                        ctx, path, _TRUNCATION_MARKER
+                    )
+                    if patched != _TRUNCATION_MARKER:
+                        rec = self._upsert_file_fact(path, patched, written=True)
         if rec is not None:
             self.wm.push_result(
                 call.name,

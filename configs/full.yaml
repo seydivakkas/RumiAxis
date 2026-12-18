@@ -64,6 +64,10 @@ sandbox:
   pids_limit: 64
   tmpfs_size: "64m"
 
+profiles:
+  # Hazır profiller: research-readonly | file-organizer | sandbox-coder | full
+  default: full
+
 filesystem:
   # İzin verilen ek kök klasörler (workspace her zaman rw olarak dahildir).
   # Örnek salt-okunur masaüstü bağlantısı:

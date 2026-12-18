@@ -328,4 +328,27 @@ def build_action_preview(
             preview["critical_write"] = True
         return preview
 
+    if tool_name == "apply_patch":
+        preview["affected_files"] = [raw_path]
+        old_text = str(arguments.get("old_text", ""))
+        new_text = str(arguments.get("new_text", ""))
+        if target is not None and target.exists() and target.is_file() and old_text:
+            try:
+                cur = target.read_text(encoding="utf-8", errors="replace")
+                if cur.count(old_text) == 1:
+                    updated = cur.replace(old_text, new_text, 1)
+                    diff_iter = list(
+                        difflib.unified_diff(
+                            cur.splitlines(keepends=True),
+                            updated.splitlines(keepends=True),
+                            fromfile=f"a/{raw_path}",
+                            tofile=f"b/{raw_path}",
+                            n=2,
+                        )
+                    )
+                    preview["diff"] = "".join(diff_iter[:max_diff_lines])[:max_diff_chars]
+            except OSError:
+                pass
+        return preview
+
     return preview

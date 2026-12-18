@@ -7,6 +7,7 @@ from typing import Any
 
 from rumiaxis.core.fs_policy import FilesystemPolicy
 from rumiaxis.core.interfaces import Hook, RunContext, ToolSpec
+from rumiaxis.core.patcher import apply_contextual_patch
 from rumiaxis.core.trash import TRASH_DIR_NAME, TrashManager
 from rumiaxis.memory.artifacts import (
     ArtifactStore,
@@ -156,6 +157,24 @@ class FsCoreExtension:
             target.write_text(content, encoding="utf-8")
             return f"{len(content)} karakter yazıldı"
 
+        def apply_patch(
+            path: str,
+            old_text: str,
+            new_text: str,
+            expected_sha256: str = "",
+        ) -> str:
+            target = policy.authorize(path, action="write", tool="apply_patch", ctx=ctx)
+            updated, patch_res = apply_contextual_patch(
+                target,
+                old_text,
+                new_text,
+                expected_sha256=expected_sha256,
+                display_path=path,
+            )
+            trash.backup_before_edit(target, run_id=ctx.run_id)
+            target.write_text(updated, encoding="utf-8")
+            return patch_res.summary()
+
         def delete_file(path: str) -> str:
             target = policy.authorize(path, action="delete", tool="delete_file", ctx=ctx)
             rec = trash.soft_delete(target, run_id=ctx.run_id)
@@ -254,7 +273,7 @@ class FsCoreExtension:
             ),
             ToolSpec(
                 name="write_file",
-                description="Yazma izinli (rw) workspace içine dosya yaz (yazma öncesi otomatik yedek alınır).",
+                description="Yazma izinli (rw) workspace içine yeni dosya yaz veya tümünü değiştir (öncesinde yedek alınır; hedefli düzenleme için apply_patch tercih et).",
                 parameters={
                     "properties": {
                         "path": {"type": "string"},
@@ -263,6 +282,31 @@ class FsCoreExtension:
                     "required": ["path", "content"],
                 },
                 fn=write_file,
+                risk="workspace_write",
+            ),
+            ToolSpec(
+                name="apply_patch",
+                description="Mevcut bir dosyada bağlam ve opsiyonel SHA-256 hash kontrolüyle güvenli yama uygular (dosyanın kalanına dokunmaz, öncesi yedeklenir).",
+                parameters={
+                    "properties": {
+                        "path": {"type": "string"},
+                        "old_text": {
+                            "type": "string",
+                            "description": "Dosyada tam 1 kez geçen mevcut metin bağlamı",
+                        },
+                        "new_text": {
+                            "type": "string",
+                            "description": "Yerine yazılacak yeni metin",
+                        },
+                        "expected_sha256": {
+                            "type": "string",
+                            "description": "Opsiyonel yazma öncesi SHA-256 ön eki (en az 6 hex karakter)",
+                            "default": "",
+                        },
+                    },
+                    "required": ["path", "old_text", "new_text"],
+                },
+                fn=apply_patch,
                 risk="workspace_write",
             ),
             ToolSpec(

@@ -225,3 +225,26 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 ### Doğrulama
 - `tests/test_commit8_docker_sandbox.py` eklendi (4 yeni test: Docker sertleştirme bayrakları + `:ro` mountlar, gizli anahtar maskeleme + sıfır ham çıktı sızıntılı `sandbox.completed` telemetrisi, zaman aşımında `docker rm -f` temizliği, Node.js `LiveRunPanelStore` sandbox kartı).
 - `pytest -q`: **74/74 geçti**.
+
+---
+
+## Commit 9 — `feat: add patch-based edits and capability profiles`
+
+### ELI5 Özeti
+*Benzeri:* Bir kitabın tek bir cümlesini düzeltmek için bütün kitabı baştan yazıp ortadaki sayfaları kazara yırtmak yerine, önce sayfanın parmak izini (SHA-256 hash) kontrol edip yalnızca o cümleye düzeltme bandı (`apply_patch`) çekmek; işe göre de alet çantasını değiştirmek (okuma işinde yalnızca büyüteç, kodlama işinde yama + test kabini, dosya düzenlemede geri alınabilir dosya araçları).
+
+### Eklenen Özellikler
+1. **Bağlam ve Hash Kontrollü Yama Motoru (`src/rumiaxis/core/patcher.py`, `src/rumiaxis/extensions/fs_core.py`, `src/rumiaxis/core/trash.py`, `src/rumiaxis/hooks/working_memory.py`):**
+   - `apply_patch(path, old_text, new_text, expected_sha256="")` aracı eklendi: dosyayı baştan sona ezmek (`overwrite`) yerine yalnızca benzersiz bağlam bloğunu değiştirir.
+   - Yazma öncesi `expected_sha256` kontrolü (dosya değiştiyse `Hash uyuşmazlığı`), eksik/belirsiz bağlam koruması, otomatik `.agent_trash/` yedeği (tek tuşla `undo_last_run`), `build_action_preview` unified diff desteği ve `WorkingMemory` artifact senkronizasyonu eklendi.
+2. **Yetenek Profilleri (`src/rumiaxis/core/profiles.py`, `src/rumiaxis/core/extensions.py`, `configs/full.yaml`, `web/runtime.py`, `frontends/server.py`):**
+   - 3 uzman + 1 varsayılan yetenek profili tanımlandı:
+     - `research-readonly`: Yalnızca salt okunur okuma/arama/hesaplama araçları (yazma/silme/kabuk kapalı, en düşük 8K şema token maliyeti).
+     - `file-organizer`: Okuma + `apply_patch` / `write_file` / `delete_file` / `undo_last_run` (kabuk kapalı).
+     - `sandbox-coder`: Kodlama + `apply_patch` / `write_file` / `undo_last_run` + izole `shell_sandbox` (`delete_file` kapalı).
+     - `full`: Geriye dönük uyumlu tam profil.
+   - `ExtensionManager(..., profile=...)` yalnızca seçili profilin araç şemalarını ve kısa sistem ipucunu bağlama yükler; `GET /api/profiles` ve `POST /api/sessions` (`profile`) uçları eklendi.
+
+### Doğrulama
+- `tests/test_commit9_patch_and_profiles.py` eklendi (3 yeni test: `apply_patch` hash/bağlam/salt-okunur korumaları + `undo_last_run` + `WorkingMemory` güncellemesi, 4 profilde araç kısıtlaması + token yükü düşüşü, REST `GET /api/profiles` ve profilli oturum oluşturma).
+- `pytest -q`: **77/77 geçti**.

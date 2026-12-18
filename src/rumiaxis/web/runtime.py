@@ -15,6 +15,7 @@ import yaml
 
 from rumiaxis.core.extensions import ExtensionManager
 from rumiaxis.core.fs_policy import FilesystemPolicy
+from rumiaxis.core.profiles import get_profile
 from rumiaxis.core.trash import TrashManager
 from rumiaxis.core.interfaces import (
     BaseHook,
@@ -293,6 +294,7 @@ class WebSession:
     session_path: Path
     state: TaskState
     condition: str = "full"
+    profile: str = "full"
     active_exts: set[str] = field(default_factory=lambda: {"fs_core", "memory_fts"})
     always_allowed: set[str] = field(default_factory=set)
     hook_events: list[dict[str, Any]] = field(default_factory=list)
@@ -614,11 +616,16 @@ class SessionManager:
         return sess
 
     def create(
-        self, model: str | None = None, perm: str = "smart"
+        self,
+        model: str | None = None,
+        perm: str = "smart",
+        profile: str | None = None,
     ) -> WebSession:
         sid = f"rumi_{uuid.uuid4().hex[:6]}"
         chosen_model = model or self.default_model
         chosen_perm = perm if perm in ("smart", "auto", "chat") else "smart"
+        default_prof = str((self.cfg.get("profiles") or {}).get("default", "full"))
+        cap_profile = get_profile(profile or default_prof)
         sess = WebSession(
             id=sid,
             title=DEFAULT_SESSION_TITLE,
@@ -628,6 +635,8 @@ class SessionManager:
             created=time.time(),
             session_path=self.sessions_dir / f"session_{sid}.jsonl",
             state=TaskState(task_id=sid, goal=""),
+            profile=cap_profile.name,
+            active_exts=set(cap_profile.default_extensions),
         )
         with self._lock:
             self._sessions[sid] = sess
@@ -789,8 +798,9 @@ class SessionManager:
                     self.workspace_dir, self.cfg.get("filesystem")
                 )
                 ui.set_context(workdir=self.workspace_dir, policy=fs_policy, tracer=tracer)
+                cap_profile = get_profile(session.profile)
                 registry = ToolRegistry()
-                ext_mgr = ExtensionManager(ctx, registry)
+                ext_mgr = ExtensionManager(ctx, registry, profile=cap_profile)
                 ext_mgr.register(FsCoreExtension(policy=fs_policy))
                 if flags["use_memory"] and pm is not None:
                     ext_mgr.register(MemoryExtension(wm, pm))
@@ -1700,6 +1710,7 @@ class SessionManager:
                 "model": session.model,
                 "perm": session.perm,
                 "condition": session.condition,
+                "profile": session.profile,
                 "steps": session.state.step,
                 "running": session.running,
             }

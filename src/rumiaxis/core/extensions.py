@@ -1,15 +1,22 @@
 from __future__ import annotations
 
 from .interfaces import Extension, Hook, RunContext, ToolSpec
+from .profiles import CapabilityProfile
 from .registry import ToolRegistry
 
 
 class ExtensionManager:
     """Goose eklenti paketi + Pi aşamalı yükleme (progressive disclosure) yöneticisi."""
 
-    def __init__(self, ctx: RunContext, registry: ToolRegistry) -> None:
+    def __init__(
+        self,
+        ctx: RunContext,
+        registry: ToolRegistry,
+        profile: CapabilityProfile | None = None,
+    ) -> None:
         self.ctx = ctx
         self.registry = registry
+        self.profile = profile
         self._catalog: dict[str, Extension] = {}
         self._active: dict[str, Extension] = {}
         self._active_tool_names: dict[str, list[str]] = {}
@@ -27,10 +34,14 @@ class ExtensionManager:
         if ext is None:
             raise KeyError(f"Bilinmeyen eklenti: {name}")
         tools = ext.tools(self.ctx)
+        added_names: list[str] = []
         for spec in tools:
+            if self.profile is not None and not self.profile.allows_tool(spec.name):
+                continue
             self.registry.add(spec)
+            added_names.append(spec.name)
         self._active[name] = ext
-        self._active_tool_names[name] = [t.name for t in tools]
+        self._active_tool_names[name] = added_names
         self._active_hooks[name] = list(ext.hooks(self.ctx))
         return f"'{name}' eklentisi etkinleştirildi (araçlar: {self._active_tool_names[name]})."
 
@@ -60,6 +71,8 @@ class ExtensionManager:
 
     def install_loader_tool(self) -> None:
         """Pasif eklenti varsa modele tek bir activate_extension aracı sunar."""
+        if self.profile is not None and not self.profile.allows_tool("activate_extension"):
+            return
         if not any(name not in self._active for name in self._catalog):
             return
 
@@ -86,13 +99,16 @@ class ExtensionManager:
 
     def system_prompt_block(self) -> str:
         parts: list[str] = []
+        if self.profile is not None and self.profile.prompt_hint:
+            parts.append(self.profile.prompt_hint)
         for ext in self._active.values():
             frag = ext.prompt_fragment().strip()
             if frag:
                 parts.append(frag)
-        inactive = [e for n, e in self._catalog.items() if n not in self._active]
-        if inactive:
-            lines = ["İhtiyaç halinde activate_extension ile yüklenebilecek eklentiler:"]
-            lines.extend(f"- {e.name}: {e.summary}" for e in inactive)
-            parts.append("\n".join(lines))
+        if self.profile is None or self.profile.allows_tool("activate_extension"):
+            inactive = [e for n, e in self._catalog.items() if n not in self._active]
+            if inactive:
+                lines = ["İhtiyaç halinde activate_extension ile yüklenebilecek eklentiler:"]
+                lines.extend(f"- {e.name}: {e.summary}" for e in inactive)
+                parts.append("\n".join(lines))
         return "\n\n".join(parts)
