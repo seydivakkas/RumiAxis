@@ -1,0 +1,7 @@
+fault,condition,fault_exposure,runs,success,avg_faults,steps,wall_s,rate,ci_lo,ci_hi,ci_valid,sample_warning
+none,baseline,no_fault_triggered,6,6,0.0,3.5,4.438,1.0,0.61,1.0,True,
+none,full,no_fault_triggered,6,6,0.0,3.5,3.522,1.0,0.61,1.0,True,
+none,stateful,no_fault_triggered,6,6,0.0,4.0,3.9,1.0,0.61,1.0,True,
+transient,baseline,fault_triggered,6,6,1.333,5.333,5.963,1.0,0.61,1.0,True,
+transient,full,fault_triggered,6,6,1.333,3.667,4.408,1.0,0.61,1.0,True,
+transient,stateful,fault_triggered,6,3,1.333,5.5,5.882,0.5,0.188,0.812,True,
