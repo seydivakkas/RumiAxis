@@ -35,7 +35,42 @@ _WRITE_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 _PATH_ARG_EXACT = frozenset(
-    {"path", "file", "filepath", "filename", "directory", "dir", "folder", "repo", "target", "source", "dest"}
+    {
+        "path",
+        "paths",
+        "file",
+        "files",
+        "filepath",
+        "filepaths",
+        "filename",
+        "filenames",
+        "directory",
+        "directories",
+        "dir",
+        "dirs",
+        "folder",
+        "folders",
+        "repo",
+        "target",
+        "targets",
+        "source",
+        "sources",
+        "dest",
+    }
+)
+
+_SQL_ARG_KEYS = frozenset({"query", "sql", "statement"})
+_SQL_FORBIDDEN_RE = re.compile(
+    r"\b(?:ATTACH\s+DATABASE|DETACH\s+DATABASE|LOAD_EXTENSION|PRAGMA\s+writable_schema|VACUUM\s+INTO)\b",
+    re.IGNORECASE,
+)
+_SQL_DDL_DROP_RE = re.compile(
+    r"\b(?:DROP\s+(?:TABLE|DATABASE|VIEW|INDEX|TRIGGER)|TRUNCATE\s+TABLE|ALTER\s+TABLE\s+\S+\s+DROP)\b",
+    re.IGNORECASE,
+)
+_SQL_UNFILTERED_DELETE_RE = re.compile(
+    r"^\s*DELETE\s+FROM\s+[`\"'\[\]\w.]+(?:\s*;?\s*)$",
+    re.IGNORECASE,
 )
 
 
@@ -43,7 +78,29 @@ def _is_path_arg_key(key: str) -> bool:
     low = key.strip().lower()
     if low in _PATH_ARG_EXACT:
         return True
-    return low.endswith(("_path", "_file", "_dir", "_folder"))
+    return low.endswith(
+        ("_path", "_paths", "_file", "_files", "_dir", "_dirs", "_folder", "_folders")
+    )
+
+
+def inspect_mcp_sql_query(sql: str) -> None:
+    """SQLite/SQL MCP sorgularında yıkıcı DDL, ATTACH dosya kaçışı ve koşulsuz DELETE'i engeller."""
+    cleaned = (sql or "").strip()
+    if not cleaned:
+        return
+    if _SQL_FORBIDDEN_RE.search(cleaned):
+        raise PermissionError(
+            "SQL güvenlik duvarı: ATTACH/DETACH/LOAD_EXTENSION/VACUUM INTO komutları engellendi."
+        )
+    if _SQL_DDL_DROP_RE.search(cleaned):
+        raise PermissionError(
+            "SQL güvenlik duvarı: DROP/TRUNCATE yıkıcı şema komutları engellendi."
+        )
+    for stmt in [s.strip() for s in cleaned.split(";") if s.strip()]:
+        if _SQL_UNFILTERED_DELETE_RE.match(stmt):
+            raise PermissionError(
+                "SQL güvenlik duvarı: WHERE koşulu olmayan toplu DELETE komutu engellendi."
+            )
 
 
 def infer_mcp_tool_risk(
@@ -366,6 +423,8 @@ class McpBridgeExtension:
         tool_risk_overrides: dict[str, str] | None = None,
         default_risk: RiskLevel = "exec_or_external",
         enforce_fs_policy: bool = True,
+        read_only_only: bool = False,
+        sql_guard: bool = False,
         client: StdioMcpClient | None = None,
         timeout_s: float = 30.0,
     ) -> None:
@@ -376,6 +435,8 @@ class McpBridgeExtension:
         self.tool_risk_overrides = dict(tool_risk_overrides or {})
         self.default_risk: RiskLevel = default_risk
         self.enforce_fs_policy = enforce_fs_policy
+        self.read_only_only = bool(read_only_only)
+        self.sql_guard = bool(sql_guard)
         self._owns_client = client is None
         self.client = client if client is not None else StdioMcpClient(command, timeout_s=timeout_s)
 
@@ -403,17 +464,25 @@ class McpBridgeExtension:
                 tool_risk_overrides=self.tool_risk_overrides,
                 default_risk=self.default_risk,
             )
+            if self.read_only_only and risk != "read_only":
+                continue
 
             def _make_fn(tool_name: str, qualified_name: str, tool_risk: RiskLevel):
                 def _call(**kwargs: Any) -> str:
                     t0 = time.perf_counter()
                     policy_checked = 0
                     safe_kwargs = dict(kwargs)
+                    if self.sql_guard:
+                        for k, v in list(safe_kwargs.items()):
+                            if k.strip().lower() in _SQL_ARG_KEYS and isinstance(v, str):
+                                inspect_mcp_sql_query(v)
                     if self.enforce_fs_policy:
                         pol = self._effective_policy(ctx)
                         fs_action = _action_for_mcp_tool(tool_name, tool_risk)
                         for k, v in list(safe_kwargs.items()):
-                            if _is_path_arg_key(k) and isinstance(v, str) and v.strip():
+                            if not _is_path_arg_key(k):
+                                continue
+                            if isinstance(v, str) and v.strip():
                                 resolved = pol.authorize(
                                     v,
                                     action=fs_action,
@@ -422,6 +491,21 @@ class McpBridgeExtension:
                                 )
                                 safe_kwargs[k] = str(resolved)
                                 policy_checked += 1
+                            elif isinstance(v, (list, tuple)):
+                                checked_items: list[Any] = []
+                                for elem in v:
+                                    if isinstance(elem, str) and elem.strip():
+                                        res_el = pol.authorize(
+                                            elem,
+                                            action=fs_action,
+                                            tool=qualified_name,
+                                            ctx=ctx,
+                                        )
+                                        checked_items.append(str(res_el))
+                                        policy_checked += 1
+                                    else:
+                                        checked_items.append(elem)
+                                safe_kwargs[k] = checked_items
 
                     ok = False
                     redacted_count = 0

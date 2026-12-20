@@ -134,24 +134,26 @@ mcp_servers:
   #   tokens_estimate: 680
   #   default_risk: read_only
   - name: mcp_sqlite
-    summary: Yerel SQLite (data/veri.db) veritabanında SQL sorgulama ve şema inceleme (mcp-server-sqlite)
+    summary: Yerel SQLite (data/veri.db) veritabanında SQL güvenlik duvarlı sorgulama (mcp-server-sqlite)
     command: ["uvx", "--with", "mcp<2", "mcp-server-sqlite", "--db-path", "${root}/data/veri.db"]
     tokens_estimate: 540
     default_risk: exec_or_external
     enforce_fs_policy: false
+    sql_guard: true
     tool_risk_overrides:
       read_query: read_only
       list_tables: read_only
       describe_table: read_only
-      write_query: workspace_write
-      create_table: workspace_write
+      write_query: destructive
+      create_table: destructive
       append_insight: workspace_write
   - name: mcp_docs_archive
-    summary: Bulut API anahtarı olmadan yerel docs/ ve docs/archive/ doküman arşivinde arama ve okuma
+    summary: Bulut API anahtarı olmadan salt-okunur (read_only_only) yerel docs/ doküman arşivinde arama ve okuma
     command: ["npx", "-y", "@modelcontextprotocol/server-filesystem", "${root}/docs"]
-    tokens_estimate: 680
+    tokens_estimate: 480
     default_risk: exec_or_external
-    enforce_fs_policy: false
+    enforce_fs_policy: true
+    read_only_only: true
     tool_risk_overrides:
       read_file: read_only
       read_text_file: read_only

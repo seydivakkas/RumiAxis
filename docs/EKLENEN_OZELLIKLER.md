@@ -658,3 +658,10 @@ Bir keşif çantası düşün: İçinde 7 farklı alet var ve hiçbiri için üy
 - **Neyi nasıl düzelttik?** `StdioMcpClient` içine arka plan okuyucu thread + kuyruk tabanlı sert `timeout_s` (varsayılan `30s`) ekledik; süre dolunca asılı süreç öldürülüp `TimeoutError` dönüyor. Ayrıca thread-safe `McpClientPool` ile aktif MCP süreçlerini sıcak tutup sunucu kapanırken (`lifespan`) tek seferde temizce kapatıyoruz.
 - **Artık ne işimize yarıyor?** Yavaş veya yanıt vermeyen bir MCP sunucusu artık oturumu kilitleyemiyor ve ikinci mesajda `npx`/`uvx` beklemeden anında yanıt alınıyor.
 - **Dokunulan dosyalar:** `src/rumiaxis/extensions/mcp_bridge.py`, `src/rumiaxis/web/runtime.py`, `src/rumiaxis/web/runner.py`, `src/rumiaxis/frontends/server.py`, `tests/test_hardening_step1_mcp_timeout_pool.py`.
+
+
+### Açık 2/4 — MCP Çoğul `paths` Duvarı, Gerçek Salt-Okunur Arşiv ve Yıkıcı SQL Engeli
+- **Eskiden ne sorun vardı?** (1) `mcp_bridge.py` sadece tekil `path` metinlerini kontrol ettiği için `read_multiple_files(paths=[...])` çoğul liste argümanıyla izin duvarını atlayabiliyordu. (2) `mcp_docs_archive` "salt-okunur" diye anlatılsa da alttaki sunucu yazma/silme araçlarını da dışarı açıyordu. (3) `mcp_sqlite` içinde `write_query` normal yazma sayıldığı için `DROP TABLE` veya `ATTACH DATABASE` tehlikesi taşıyordu.
+- **Neyi nasıl düzelttik?** `_is_path_arg_key` çoğul anahtarları (`paths`, `files`, `dirs`) ve liste elemanlarının tek tek tamamını `FilesystemPolicy.authorize` duvarından geçiriyor. `McpBridgeExtension` içine `read_only_only=True` filtresi ekledik — `mcp_docs_archive` artık yazma/silme araçlarını modele hiç kaydetmiyor. `sql_guard=True` (`inspect_mcp_sql_query`) ile `DROP`, `TRUNCATE`, `ATTACH DATABASE`, `LOAD_EXTENSION` ve `WHERE`'siz `DELETE` kesin engellenip `write_query` riski `destructive` (bypass'sız insan onayı) sınıfına çekildi.
+- **Artık ne işimize yarıyor?** Üç gerçek MCP kaçış yolu (çoğul yol listesi, salt-okunur arşive yazma ve yıkıcı SQL) kod ve politika düzeyinde kapatıldı.
+- **Dokunulan dosyalar:** `src/rumiaxis/extensions/mcp_bridge.py`, `src/rumiaxis/web/runner.py`, `configs/full.yaml`, `tests/test_hardening_step2_mcp_security.py`.

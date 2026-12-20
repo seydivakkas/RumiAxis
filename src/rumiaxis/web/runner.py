@@ -282,6 +282,8 @@ class TaskRunner:
                         tool_risk_overrides=mc.get("tool_risk_overrides") or None,
                         default_risk=mc.get("default_risk", "exec_or_external"),
                         enforce_fs_policy=bool(mc.get("enforce_fs_policy", True)),
+                        read_only_only=bool(mc.get("read_only_only", False)),
+                        sql_guard=bool(mc.get("sql_guard", False)),
                         client=pooled_client,
                         timeout_s=timeout_s,
                     )
