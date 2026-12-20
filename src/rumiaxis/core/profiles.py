@@ -47,6 +47,8 @@ BUILTIN_PROFILES: dict[str, CapabilityProfile] = {
                 "search_files",
                 "calculator",
                 "recall",
+                "web_search",
+                "wiki_summary",
             }
         ),
         default_extensions=("fs_core", "memory_fts"),

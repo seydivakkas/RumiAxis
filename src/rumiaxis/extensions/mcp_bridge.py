@@ -60,6 +60,11 @@ _PATH_ARG_EXACT = frozenset(
 )
 
 _SQL_ARG_KEYS = frozenset({"query", "sql", "statement"})
+_BOT_BLOCK_MARKERS = (
+    "duckduckgo's bot detection",
+    "bot detection or the query returned no matches",
+    "blocking this server's tls fingerprint",
+)
 _SQL_FORBIDDEN_RE = re.compile(
     r"\b(?:ATTACH\s+DATABASE|DETACH\s+DATABASE|LOAD_EXTENSION|PRAGMA\s+writable_schema|VACUUM\s+INTO)\b",
     re.IGNORECASE,
@@ -511,6 +516,12 @@ class McpBridgeExtension:
                     redacted_count = 0
                     try:
                         raw_out = self.client.call_tool(tool_name, safe_kwargs)
+                        low_raw = raw_out.lower()
+                        if any(marker in low_raw for marker in _BOT_BLOCK_MARKERS):
+                            raise RuntimeError(
+                                f"Harici MCP arama sunucusu ({self.name}) bot korumasına takıldı ve sonuç döndüremedi. "
+                                "Bunun yerine yerleşik 'web_search' eklentisini kullan."
+                            )
                         safe_out, redacted_count = redact_sensitive_output(raw_out)
                         ok = True
                         return safe_out

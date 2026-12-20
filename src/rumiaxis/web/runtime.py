@@ -19,6 +19,7 @@ from rumiaxis.extensions.shell_sandbox import (
     ShellSandboxExtension,
     resolve_docker_image,
 )
+from rumiaxis.extensions.web_search import WebSearchExtension
 from rumiaxis.memory.episodic import EpisodicMemory
 from rumiaxis.memory.persistent import PersistentMemory
 from rumiaxis.memory.working import WorkingMemory
@@ -215,6 +216,7 @@ class SessionManager:
                     pids_limit=int(sbx_cfg.get("pids_limit", 64)),
                     tmpfs_size=str(sbx_cfg.get("tmpfs_size", "64m")),
                 ),
+                WebSearchExtension(),
             ]
             items: list[dict[str, Any]] = []
             for ext in builtins:

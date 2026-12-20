@@ -689,3 +689,19 @@ Bir keşif çantası düşün: İçinde 7 farklı alet var ve hiçbiri için üy
   - 36 koşuluk canlı ablasyonda (hücre başı `n=6`, Wilson %95 güven aralığı geçerli): geçici hata altında `full` profili **6/6 (%100)** başarıyı, `baseline`'a kıyasla **%31.2 daha az adım**, **%13.6 daha az prompt tokenı** ve **%26.1 daha kısa sürede** aldı. Aynı deney, `WorkingMemory` tek başına açıldığında (`stateful`) kurtarma kancası olmadan başarının **%50'ye düştüğünü** de dürüstçe ortaya koydu.
   - Tüm test paketi (142 birim testi + 1 canlı LLM testi = **143/143**) sıfır hata ve sıfır uyarıyla geçiyor.
 - **Dokunulan dosyalar:** `src/rumiaxis/core/fs_policy.py`, `src/rumiaxis/core/loop.py`, `tests/test_hardening_step4_fs_prefix_and_eval.py`, `analysis/security_benchmark_report.md`, `analysis/ablation_3seed_report.md`, `docs/EKLENEN_OZELLIKLER.md`.
+
+
+---
+
+### Canlı Web Araması Yükseltmesi: Anahtarsız Resmi Açık Uçlar + Dinamik Sistem Tarihi (`web_search`)
+- **Eskiden ne sorun vardı?**
+  1. `duckduckgo-mcp-server` eklentisi DuckDuckGo'nun HTML sayfasını kazıdığı için DuckDuckGo bot korumasına takılıp `"No results were found... bot detection"` dönüyordu. Üstelik bunu hata değil düz metin gibi döndürdüğü için arayüzde yeşil tik (`✓`) görünüyor, 4B model ise eline hiç canlı veri gelmeyince eski eğitim bilgisinden (*"Gemini 1.5 (2024)"*) cevap uyduruyordu.
+  2. Ajanın sistem isteminde bugünün tarihi yoktu; dolayısıyla "en yeni / güncel" sorularda takvimi tutturamıyordu.
+- **Neyi nasıl düzelttik?**
+  1. Bot engeline takılan `duckduckgo-mcp-server` yerine, API anahtarsız ve tamamen resmi açık uçları paralel sorgulayan yerleşik `WebSearchExtension` (`web_search` + `wiki_summary`) eklentisini yazdık: **Google News RSS (TR & EN)**, **Wikipedia Resmi API (TR & EN)**, **Hacker News Algolia API** ve **GitHub Public API** (kullanıcı isterse `TAVILY_API_KEY`, `BRAVE_API_KEY` veya `SEARXNG_URL` de bağlayabilir).
+  2. Google News'in 180+ karakterlik yönlendirme linklerini temizleyip 4B modelin 8K bağlamından ~350–1.100 token tasarruf ettik, haberleri tarihe göre en güncelden sıraladık ve gizli anahtar sızmasını önleyen sorgu filtresi ekledik.
+  3. `AgentLoop._build_messages` içine her turda otomatik `Bugünün tarihi: YYYY-MM-DD` bilgisini ekledik; ayrıca `McpBridgeExtension` içinde bot-koruma yanıtlarını yeşil tik yerine gerçek hata (`ok=False`) olarak yakalamaya başladık.
+- **Artık ne işimize yarıyor?**
+  - Kullanıcı `http://127.0.0.1:8765` üzerinde *"Google yeni Gemini modeli çıkardı mı?"* diye sorduğunda `qwen3.5:4b` artık 2024 bilgisine düşmüyor; 2 adımda (~9 sn, 4.366 token) dünün gerçek haberlerinden (`2026-12-20`: **Gemini Helium** ve **Gemini Decision 2**) tarihli ve kaynaklı yanıt veriyor.
+  - Eski oturumlarda açık kalan `mcp_web_search` otomatik olarak yeni `web_search` eklentisine taşınıyor ve yeni `full` oturumlarda canlı arama hazır açık geliyor.
+- **Dokunulan dosyalar:** `src/rumiaxis/extensions/web_search.py`, `src/rumiaxis/core/loop.py`, `src/rumiaxis/extensions/mcp_bridge.py`, `src/rumiaxis/core/profiles.py`, `src/rumiaxis/web/runtime.py`, `src/rumiaxis/web/runner.py`, `src/rumiaxis/web/sessions.py`, `configs/full.yaml`, `tests/test_web_search_live_extension.py`, `docs/EKLENEN_OZELLIKLER.md`.

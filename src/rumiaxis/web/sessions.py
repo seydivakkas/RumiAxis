@@ -177,6 +177,10 @@ class SessionStoreService:
                         ws_dir = m._validate_workspace_candidate(raw_ws, allow_create=False)
                     except Exception:
                         ws_dir = None
+                raw_exts = set(item.get("active_exts") or ["fs_core", "memory_fts"])
+                if "mcp_web_search" in raw_exts:
+                    raw_exts.discard("mcp_web_search")
+                    raw_exts.add("web_search")
                 sess = WebSession(
                     id=sid,
                     title=str(item.get("title", DEFAULT_SESSION_TITLE)),
@@ -192,7 +196,7 @@ class SessionStoreService:
                     profile=str(item.get("profile") or "full"),
                     use_subagents=bool(item.get("use_subagents", False)),
                     workspace_dir=ws_dir,
-                    active_exts=set(item.get("active_exts") or ["fs_core", "memory_fts"]),
+                    active_exts=raw_exts,
                 )
                 sess.hook_events = self._load_trace_hook_events(sid)
                 sess.telemetry_events = self._load_trace_telemetry_events(sid)
@@ -314,6 +318,9 @@ class SessionStoreService:
         chosen_perm = perm if perm in ("smart", "auto", "chat") else "smart"
         default_prof = str((m.cfg.get("profiles") or {}).get("default", "full"))
         cap_profile = get_profile(profile or default_prof)
+        initial_exts = set(cap_profile.default_extensions)
+        if cap_profile.name == "full":
+            initial_exts.add("web_search")
         sess = WebSession(
             id=sid,
             title=DEFAULT_SESSION_TITLE,
@@ -325,7 +332,7 @@ class SessionStoreService:
             state=TaskState(task_id=sid, goal=""),
             profile=cap_profile.name,
             workspace_dir=workspace_dir.resolve() if workspace_dir is not None else None,
-            active_exts=set(cap_profile.default_extensions),
+            active_exts=initial_exts,
         )
         with self._lock:
             self._sessions[sid] = sess

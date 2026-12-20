@@ -95,12 +95,8 @@ mcp_servers:
     summary: Harici stdio MCP sunucusu (git)
     command: ["uvx", "mcp-server-git"]
     tokens_estimate: 890
-  - name: mcp_web_search
-    summary: DuckDuckGo ile API anahtarsız web arama (sık istekte rate limit uygulanabilir)
-    command: ["uvx", "duckduckgo-mcp-server"]
-    tokens_estimate: 420
-    default_risk: exec_or_external
-    enforce_fs_policy: false
+  # Not: duckduckgo-mcp-server, DuckDuckGo HTML bot korumasına takıldığı için emekliye ayrıldı;
+  # yerine yerleşik, API anahtarsız ve resmi açık uçlu `web_search` eklentisi kullanılıyor.
   - name: mcp_web_fetch
     summary: Verilen URL'deki web sayfası içeriğini Markdown olarak okur (mcp-server-fetch)
     command: ["uvx", "mcp-server-fetch"]

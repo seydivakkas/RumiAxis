@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 import time
 from typing import Any
 
@@ -55,7 +56,13 @@ class AgentLoop:
         return self.hooks + extra
 
     def _build_messages(self, ctx: RunContext) -> list[dict[str, Any]]:
-        sys_parts = [self.system_prompt]
+        today = datetime.now().strftime("%Y-%m-%d")
+        date_anchor = (
+            f"Bugünün tarihi: {today}. Güncel olaylar, yeni sürümler veya tarihli bilgiler "
+            "sorulduğunda eski eğitim verisine dayanma; aktif web arama aracı varsa önce onu "
+            "çağır ve dönen güncel tarihli sonuçları kaynak göstererek yanıtla."
+        )
+        sys_parts = [self.system_prompt, date_anchor]
         if self.ext_manager:
             ext_block = self.ext_manager.system_prompt_block()
             if ext_block:

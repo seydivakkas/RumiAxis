@@ -19,6 +19,7 @@ from rumiaxis.extensions.fs_core import FsCoreExtension
 from rumiaxis.extensions.mcp_bridge import McpBridgeExtension
 from rumiaxis.extensions.memory_fts import MemoryExtension
 from rumiaxis.extensions.shell_sandbox import ShellSandboxExtension
+from rumiaxis.extensions.web_search import WebSearchExtension
 from rumiaxis.frontends.web_bridge import WebSocketBridge
 from rumiaxis.hooks.auditor import Auditor, AuditorHook
 from rumiaxis.hooks.budget_guard import BudgetGuardHook
@@ -262,6 +263,7 @@ class TaskRunner:
                         tmpfs_size=str(sbx_cfg.get("tmpfs_size", "64m")),
                     )
                 )
+                ext_mgr.register(WebSearchExtension())
 
                 for mc in m.mcp_configs:
                     raw_cmd = [str(x) for x in mc.get("command", [])]
