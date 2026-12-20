@@ -572,3 +572,15 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 - **Neyi nasıl düzelttik?** `tests/test_phase6_integration_and_live.py` içinde gerçek tarayıcı yaşam döngüsünü (`GET /` → çerez+token → dosya yükleme → WebSocket onay → `.agent_trash` geri alma → checkpoint & replay) doğrulayan entegrasyon testi ve `pyproject.toml`'da tanımlı `@pytest.mark.live_llm` etiketiyle gerçek yerel Ollama `qwen3.5:4b` testi ekledik.
 - **Artık ne işimize yarıyor?** Tek bir `pytest` komutuyla hem 129 hızlı birim/entegrasyon testi hem de yerel `qwen3.5:4b` canlı doğrulaması tek seferde güvence altına alınıyor.
 - **Dokunulan dosyalar:** `pyproject.toml`, `tests/test_phase6_integration_and_live.py`.
+
+
+---
+
+## API Anahtarsız MCP Araçları (7 Adımlı Kurulum)
+
+### 1. Web Arama (`duckduckgo-mcp-server`)
+- **Adım & Commit:** Adım 1/7 — Web arama · `feat(mcp): web arama eklendi (duckduckgo-mcp-server)`
+- **Ne eklendi?:** `mcp_web_search` MCP sunucusu (`uvx duckduckgo-mcp-server`). Canlı el sıkışma testiyle `search`, `fetch_content`, `expand_link` araçları doğrulandı. Not: API anahtarı istemez ancak çok sık art arda istek atılırsa DuckDuckGo hız sınırı (rate limit) uygulayabilir.
+- **ELI5 Anlatımı:** Ajanın odasında ansiklopedi vardı ama penceresi kapalıydı; dışarıda bugün ne olduğunu göremiyordu. Ona kart/şifre istemeyen ücretsiz bir dürbün (DuckDuckGo) verdik; artık merak ettiği bir konuyu dışarıya bakıp sorabiliyor. Sadece aynı anda çok hızlı soru sorarsa "biraz nefes al" diye kısa bir bekleme (rate limit) isteyebilir.
+- **Ne işe yarıyor?:** Kullanıcının güncel teknoloji haberleri, kütüphane sürüm bilgileri veya internetteki açık dokümanları arama isteklerini API anahtarı olmadan yanıtlar.
+- **Nasıl denenir?:** Arayüzde sağ panel → **Eklenti** sekmesinden `mcp_web_search` eklentisini açıp *"Python 3.13 yeniliklerini DuckDuckGo'da ara ve 3 maddede özetle"* yazın (veya terminalde `uvx duckduckgo-mcp-server` ile paketin açıldığını doğrulayın).

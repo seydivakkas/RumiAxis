@@ -264,11 +264,22 @@ class TaskRunner:
                 )
 
                 for mc in m.mcp_configs:
+                    raw_cmd = [str(x) for x in mc.get("command", [])]
+                    resolved_cmd = [
+                        arg.replace("${workspace}", str(workdir.resolve())).replace(
+                            "${root}", str(m.root.resolve())
+                        )
+                        for arg in raw_cmd
+                    ]
                     mext = McpBridgeExtension(
                         name=str(mc["name"]),
-                        command=[str(x) for x in mc.get("command", [])],
+                        command=resolved_cmd,
                         summary=str(mc.get("summary", "Harici stdio MCP sunucusu")),
                         always_active=False,
+                        policy=fs_policy,
+                        tool_risk_overrides=mc.get("tool_risk_overrides") or None,
+                        default_risk=mc.get("default_risk", "exec_or_external"),
+                        enforce_fs_policy=bool(mc.get("enforce_fs_policy", True)),
                     )
                     mcp_exts.append(mext)
                     ext_mgr.register(mext)

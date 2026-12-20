@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import time
 from typing import Any
@@ -113,16 +114,23 @@ class StdioMcpClient:
     def start(self) -> None:
         if self._proc is not None and self._proc.poll() is None:
             return
+        cmd = list(self.command)
+        if cmd:
+            resolved = shutil.which(cmd[0])
+            if resolved:
+                cmd[0] = resolved
         self._proc = subprocess.Popen(
-            self.command,
+            cmd,
             cwd=self.cwd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             bufsize=1,
         )
-        self._rpc(
+        init_res = self._rpc(
             "initialize",
             {
                 "protocolVersion": "2024-11-05",
@@ -130,6 +138,15 @@ class StdioMcpClient:
                 "clientInfo": {"name": "rumiaxis", "version": "0.1.0"},
             },
         )
+        if isinstance(init_res, dict) and init_res.get("serverInfo") and self._proc.stdin is not None:
+            self._proc.stdin.write(
+                json.dumps(
+                    {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+            self._proc.stdin.flush()
 
     def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         if self._proc is None or self._proc.stdin is None or self._proc.stdout is None:
