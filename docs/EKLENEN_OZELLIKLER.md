@@ -600,3 +600,11 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 - **ELI5 Anlatımı:** Misafire bütün evin anahtarını vermek yerine sadece çalışma masasının çekmecesini açmasına izin veriyoruz. Ajan bu araçla yalnızca izin verdiğimiz klasördeki notları ve dosyaları okuyabiliyor; o klasörün dışındaki hiçbir odaya veya gizli dosyalara (`.env`, `~/.ssh`) uzanamıyor.
 - **Ne işe yarıyor?:** Aktif workspace içindeki tekli veya çoklu dosyaları standart MCP protokolüyle okumayı, klasör ağacını (`directory_tree`) çıkarmayı ve dosya boyut/meta bilgilerini incelemeyi sağlar.
 - **Nasıl denenir?:** Sağ panel → **Eklenti** sekmesinden `mcp_filesystem` eklentisini açıp *"İzinli klasörleri listele ve workspace'teki README.md dosyasını oku"* yazın (veya `npx -y @modelcontextprotocol/server-filesystem ./demo_workspace` ile doğrulayın).
+
+
+### 4. Dosya Arama (`@modelcontextprotocol/server-filesystem` + Yerel RAG Notu)
+- **Adım & Commit:** Adım 4/7 — Dosya arama · `feat(mcp): dosya arama yapılandırması ve yerel RAG notu eklendi`
+- **Ne eklendi?:** Mevcut `mcp_filesystem` (`npx -y @modelcontextprotocol/server-filesystem ${workspace}`) yapılandırmasında `search_files` aracı açıkça `read_only` olarak tanımlandı, canlı `search_files` testiyle `demo_workspace` içindeki `.csv` dosyaları doğrulandı; ayrıca dosya içi kelime arama (`search_in_file` + `read_lines`) ve ileride anlamsal (RAG) arama için yerel ChromaDB (`uvx chroma-mcp`) geçiş kılavuzu (`docs/MCP_DOSYA_ARAMA_VE_RAG.md` ve `configs/full.yaml` şablonu) belgelendi.
+- **ELI5 Anlatımı:** Çalışma masandaki yüzlerce kağıdı tek tek çevirip aramak yerine, ajanın eline bir büyüteç verdik. "İçinde `.csv` geçen kağıtları bul" dediğinde saniyeler içinde sadece aranan dosyaları çıkarıyor; ileride çok daha fazla kitap birikirse de anlamından cümle bulan yerel bir kütüphane fişi (ChromaDB RAG) takılacak yeri hazır bıraktık.
+- **Ne işe yarıyor?:** Kullanıcının adını tam hatırlamadığı dosyaları klasör ağacında hızla bulmasını, ardından `search_in_file` ile dosya içinde geçen belirli kelimeleri veya hata mesajlarını yakalamasını sağlar.
+- **Nasıl denenir?:** `mcp_filesystem` eklentisini aktif edip *"Workspace içindeki tüm .csv dosyalarını ara ve hangilerinde 'refund' kelimesi geçtiğini listele"* yazın.

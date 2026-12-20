@@ -105,7 +105,7 @@ mcp_servers:
     default_risk: exec_or_external
     enforce_fs_policy: false
   - name: mcp_filesystem
-    summary: İzin verilen aktif workspace klasörüyle sınırlı MCP dosya okuma ve listeleme (@modelcontextprotocol/server-filesystem)
+    summary: İzin verilen aktif workspace içinde MCP dosya okuma ve arama (@modelcontextprotocol/server-filesystem; anlamsal RAG için opsiyonel yerel ChromaDB eklenebilir)
     command: ["npx", "-y", "@modelcontextprotocol/server-filesystem", "${workspace}"]
     tokens_estimate: 920
     default_risk: exec_or_external
@@ -117,9 +117,16 @@ mcp_servers:
       list_directory: read_only
       list_directory_with_sizes: read_only
       directory_tree: read_only
+      search_files: read_only
       get_file_info: read_only
       list_allowed_directories: read_only
       write_file: workspace_write
       append_file: workspace_write
       edit_file: workspace_write
       create_directory: workspace_write
+  # Opsiyonel gelecek yükseltmesi — Yerel anlamsal (RAG) arama için ChromaDB MCP:
+  # - name: mcp_chroma_rag
+  #   summary: Yerel ChromaDB vektör deposu ile anlamsal (RAG) belge arama (API anahtarsız)
+  #   command: ["uvx", "chroma-mcp", "--client-type", "persistent", "--data-dir", "${root}/experiments/results/chroma_db"]
+  #   tokens_estimate: 680
+  #   default_risk: read_only
