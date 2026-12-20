@@ -616,3 +616,11 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 - **ELI5 Anlatımı:** Bir deftere karışık notlar yazmak yerine düzenli satır ve sütunları olan dev bir okul yoklama çizelgesi (SQLite) düşünün. Ajanın eline bu çizelgeden "en pahalı 2 ürünü bul" ya da "iade edilen siparişleri say" diye doğrudan sorabilen bir hesap cetveli verdik; hiç internet veya şifre gerekmeden bilgisayarındaki veritabanına bakıp cevap veriyor.
 - **Ne işe yarıyor?:** Yerel SQLite veritabanlarındaki tabloları keşfetmeyi, `SELECT` sorgularıyla rapor/özet çıkarmayı ve onaylı veri güncellemeleri yapmayı sağlar.
 - **Nasıl denenir?:** Sağ panel → **Eklenti** sekmesinden `mcp_sqlite` eklentisini açıp *"Veritabanındaki tabloları listele ve en pahalı 2 ürünü fiyatlarıyla getir"* yazın (veya terminalde `uvx --with mcp<2 mcp-server-sqlite --db-path data/veri.db` ile doğrulayın).
+
+
+### 6. Dokümanlarda Arama (Yerel Arşiv + `filesystem` / `sqlite`)
+- **Adım & Commit:** Adım 6/7 — Dokümanlarda arama · `feat(mcp): yerel doküman arşivi araması eklendi (docs filesystem)`
+- **Ne eklendi?:** Bulut API anahtarı veya OAuth gerektiren Notion/Confluence bağlantıları yerine yerel arşiv klasörü (`docs/archive/README.md`) oluşturuldu, `configs/full.yaml` içinde `docs_archive` salt-okunur (`ro`) mount'u ve `mcp_docs_archive` (`npx -y @modelcontextprotocol/server-filesystem ${root}/docs`) sunucusu tanımlandı. Canlı `search_files` kontrolüyle `docs/` altındaki Markdown belgeleri başarıyla listelendi. (Yapısal belge dizini gerektiğinde yerel `mcp_sqlite` ile birlikte kullanılabilir.)
+- **ELI5 Anlatımı:** Şirket kütüphanesi kilitli ve giriş için özel kimlik kartı (API anahtarı/OAuth) istiyor. Biz kart peşinde koşmak yerine, kendi belgelerimizin bir kopyasını odamızdaki düzenli "Arşiv Klasörü"ne (`docs/archive/`) koyduk; ajan artık internet veya şifre istemeden bu raftaki tüm dokümanları okuyup arayabiliyor.
+- **Ne işe yarıyor?:** Dışa aktarılan Notion sayfaları, şirket rehberleri, proje raporları ve Markdown/PDF notları arasında tamamen yerel ve gizli şekilde arama ve özetleme yapmayı sağlar.
+- **Nasıl denenir?:** Bir Markdown notunuzu `docs/archive/` içine koyun, sağ panel → **Eklenti** sekmesinden `mcp_docs_archive` eklentisini açın ve *"docs arşivindeki Markdown belgelerini listele ve CANLI_DEMO_SENARYOLARI.md dosyasının başlıklarını çıkar"* yazın.

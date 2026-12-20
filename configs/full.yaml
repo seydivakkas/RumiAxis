@@ -84,6 +84,9 @@ filesystem:
     - name: desktop_demo
       path: "~/Desktop/RumiAxis_Demo_Notlar"
       mode: ro
+    - name: docs_archive
+      path: "./docs"
+      mode: ro
   block_sensitive: true
   extra_blocked_patterns: []
 
@@ -143,3 +146,18 @@ mcp_servers:
       write_query: workspace_write
       create_table: workspace_write
       append_insight: workspace_write
+  - name: mcp_docs_archive
+    summary: Bulut API anahtarı olmadan yerel docs/ ve docs/archive/ doküman arşivinde arama ve okuma
+    command: ["npx", "-y", "@modelcontextprotocol/server-filesystem", "${root}/docs"]
+    tokens_estimate: 680
+    default_risk: exec_or_external
+    enforce_fs_policy: false
+    tool_risk_overrides:
+      read_file: read_only
+      read_text_file: read_only
+      read_multiple_files: read_only
+      list_directory: read_only
+      directory_tree: read_only
+      search_files: read_only
+      get_file_info: read_only
+      list_allowed_directories: read_only
