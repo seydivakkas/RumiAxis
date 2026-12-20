@@ -104,3 +104,22 @@ mcp_servers:
     tokens_estimate: 320
     default_risk: exec_or_external
     enforce_fs_policy: false
+  - name: mcp_filesystem
+    summary: İzin verilen aktif workspace klasörüyle sınırlı MCP dosya okuma ve listeleme (@modelcontextprotocol/server-filesystem)
+    command: ["npx", "-y", "@modelcontextprotocol/server-filesystem", "${workspace}"]
+    tokens_estimate: 920
+    default_risk: exec_or_external
+    enforce_fs_policy: true
+    tool_risk_overrides:
+      read_file: read_only
+      read_text_file: read_only
+      read_multiple_files: read_only
+      list_directory: read_only
+      list_directory_with_sizes: read_only
+      directory_tree: read_only
+      get_file_info: read_only
+      list_allowed_directories: read_only
+      write_file: workspace_write
+      append_file: workspace_write
+      edit_file: workspace_write
+      create_directory: workspace_write

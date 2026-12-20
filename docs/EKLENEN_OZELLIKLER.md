@@ -592,3 +592,11 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 - **ELI5 Anlatımı:** Bir önceki adımda kütüphanede kitabın adını bulmayı öğrendik, şimdi o kitabın kapağını açıp içindeki sayfayı gerçekten okuyabiliyoruz. Ajanın eline sadece adresini verdiğin web sayfasını sade bir not defterine çevirip okuyan bir okuma gözlüğü verdik.
 - **Ne işe yarıyor?:** Kullanıcının paylaştığı bir makale, dokümantasyon veya blog bağlantısının içeriğini API anahtarsız çekip özetler, içindeki kod örneklerini veya kuralları çıkarır.
 - **Nasıl denenir?:** Sağ panel → **Eklenti** sekmesinden `mcp_web_fetch` eklentisini açıp *"https://example.com adresini oku ve tek cümleyle özetle"* yazın (veya terminalde `uvx mcp-server-fetch` ile doğrulayın).
+
+
+### 3. Dosya Okuma (`@modelcontextprotocol/server-filesystem`)
+- **Adım & Commit:** Adım 3/7 — Dosya okuma · `feat(mcp): güvenli dosya okuma eklendi (server-filesystem)`
+- **Ne eklendi?:** `mcp_filesystem` MCP sunucusu (`npx -y @modelcontextprotocol/server-filesystem ${workspace}`). Sadece aktif çalışma klasörüne (`${workspace}`) erişim sınırı tanımlandı ve çift katmanlı koruma için RumiAxis `FilesystemPolicy` (`enforce_fs_policy: true`) devrede bırakıldı; canlı testte `read_file`, `read_text_file`, `read_multiple_files`, `list_directory`, `directory_tree`, `list_allowed_directories` araçları doğrulandı.
+- **ELI5 Anlatımı:** Misafire bütün evin anahtarını vermek yerine sadece çalışma masasının çekmecesini açmasına izin veriyoruz. Ajan bu araçla yalnızca izin verdiğimiz klasördeki notları ve dosyaları okuyabiliyor; o klasörün dışındaki hiçbir odaya veya gizli dosyalara (`.env`, `~/.ssh`) uzanamıyor.
+- **Ne işe yarıyor?:** Aktif workspace içindeki tekli veya çoklu dosyaları standart MCP protokolüyle okumayı, klasör ağacını (`directory_tree`) çıkarmayı ve dosya boyut/meta bilgilerini incelemeyi sağlar.
+- **Nasıl denenir?:** Sağ panel → **Eklenti** sekmesinden `mcp_filesystem` eklentisini açıp *"İzinli klasörleri listele ve workspace'teki README.md dosyasını oku"* yazın (veya `npx -y @modelcontextprotocol/server-filesystem ./demo_workspace` ile doğrulayın).
