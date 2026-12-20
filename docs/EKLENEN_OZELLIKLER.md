@@ -584,3 +584,11 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 - **ELI5 Anlatımı:** Ajanın odasında ansiklopedi vardı ama penceresi kapalıydı; dışarıda bugün ne olduğunu göremiyordu. Ona kart/şifre istemeyen ücretsiz bir dürbün (DuckDuckGo) verdik; artık merak ettiği bir konuyu dışarıya bakıp sorabiliyor. Sadece aynı anda çok hızlı soru sorarsa "biraz nefes al" diye kısa bir bekleme (rate limit) isteyebilir.
 - **Ne işe yarıyor?:** Kullanıcının güncel teknoloji haberleri, kütüphane sürüm bilgileri veya internetteki açık dokümanları arama isteklerini API anahtarı olmadan yanıtlar.
 - **Nasıl denenir?:** Arayüzde sağ panel → **Eklenti** sekmesinden `mcp_web_search` eklentisini açıp *"Python 3.13 yeniliklerini DuckDuckGo'da ara ve 3 maddede özetle"* yazın (veya terminalde `uvx duckduckgo-mcp-server` ile paketin açıldığını doğrulayın).
+
+
+### 2. Web Sayfası Okuma (`mcp-server-fetch`)
+- **Adım & Commit:** Adım 2/7 — Web sayfası okuma · `feat(mcp): web sayfası okuma eklendi (mcp-server-fetch)`
+- **Ne eklendi?:** `mcp_web_fetch` MCP sunucusu (`uvx mcp-server-fetch`). Kendi `StdioMcpClient` köprümüzle `fetch` aracı canlı doğrulandı. (Not: 1. adımdaki `duckduckgo-mcp-server` içinde de benzer işi yapan `fetch_content` aracı bulunur; ancak `mcp-server-fetch` sayfayı temiz Markdown'a çevirip parçalı okuma yaptığı için uzun dokümanlarda çok daha kontrollüdür.)
+- **ELI5 Anlatımı:** Bir önceki adımda kütüphanede kitabın adını bulmayı öğrendik, şimdi o kitabın kapağını açıp içindeki sayfayı gerçekten okuyabiliyoruz. Ajanın eline sadece adresini verdiğin web sayfasını sade bir not defterine çevirip okuyan bir okuma gözlüğü verdik.
+- **Ne işe yarıyor?:** Kullanıcının paylaştığı bir makale, dokümantasyon veya blog bağlantısının içeriğini API anahtarsız çekip özetler, içindeki kod örneklerini veya kuralları çıkarır.
+- **Nasıl denenir?:** Sağ panel → **Eklenti** sekmesinden `mcp_web_fetch` eklentisini açıp *"https://example.com adresini oku ve tek cümleyle özetle"* yazın (veya terminalde `uvx mcp-server-fetch` ile doğrulayın).

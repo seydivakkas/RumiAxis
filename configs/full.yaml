@@ -98,3 +98,9 @@ mcp_servers:
     tokens_estimate: 420
     default_risk: exec_or_external
     enforce_fs_policy: false
+  - name: mcp_web_fetch
+    summary: Verilen URL'deki web sayfası içeriğini Markdown olarak okur (mcp-server-fetch)
+    command: ["uvx", "mcp-server-fetch"]
+    tokens_estimate: 320
+    default_risk: exec_or_external
+    enforce_fs_policy: false
