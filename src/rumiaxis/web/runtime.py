@@ -31,7 +31,6 @@ from rumiaxis.web.experiments_service import (
 from rumiaxis.web.recipes_service import RecipesService
 from rumiaxis.web.runner import TaskRunner
 from rumiaxis.web.sessions import (
-    ABLATION_COMPONENTS,
     ABLATION_FLAGS,
     DEFAULT_SESSION_TITLE,
     TRACKED_HOOK_EVENTS,
@@ -54,7 +53,6 @@ from rumiaxis.web.workspace_security import (
 )
 
 __all__ = [
-    "ABLATION_COMPONENTS",
     "ABLATION_FLAGS",
     "ArmableFaultHook",
     "BusyError",

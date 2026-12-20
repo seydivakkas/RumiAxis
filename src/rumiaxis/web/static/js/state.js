@@ -14,6 +14,7 @@ export const uiState = {
   snapshot: null,
   ollamaOnline: true,
   wsConnected: false,
+  authExpired: false,
   memoryQuery: '',
 };
 
@@ -79,7 +80,12 @@ export function updateConnectionStatus() {
   const text = document.getElementById('ws-status-text');
   if (!pill || !dot || !text) return;
 
-  if (!uiState.ollamaOnline) {
+  if (uiState.authExpired) {
+    pill.className = 'hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-rose-500/45 bg-rose-500/15 text-[11px] font-medium text-rose-200 cursor-pointer';
+    dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+    text.textContent = 'Oturum yenilendi · Sayfayı yenile';
+    pill.title = 'Sunucu yeniden başlatıldığı için oturum anahtarı değişti; yenilemek için tıklayın';
+  } else if (!uiState.ollamaOnline) {
     pill.className = 'hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-rose-500/35 bg-rose-500/10 text-[11px] font-medium text-rose-300';
     dot.className = 'w-2 h-2 rounded-full bg-rose-500';
     text.textContent = 'Ollama kapalı';

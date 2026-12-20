@@ -255,7 +255,8 @@ def create_app(
                 cookie_token=request.cookies.get(AUTH_COOKIE_NAME),
                 query_token=request.query_params.get("token"),
             )
-            if not ok:
+            request.state.authenticated = ok
+            if not ok and request.url.path != "/api/health":
                 return JSONResponse(
                     status_code=401,
                     content={"detail": "Yerel oturum kimlik doğrulama token'ı eksik veya geçersiz."},
@@ -284,7 +285,10 @@ def create_app(
         return resp
 
     @app.get("/api/health")
-    def health() -> dict[str, Any]:
+    def health(request: Request) -> dict[str, Any]:
+        # Tokensız yerel sağlık yoklaması yalnızca temel canlılık bilgisini döner (iç yol sızdırmaz)
+        if not bool(getattr(request.state, "authenticated", False)):
+            return {"ok": True, "auth_required": True}
         ollama_ok = False
         try:
             r = httpx.get(f"{manager.ollama_host}/api/tags", timeout=2.0)
@@ -292,6 +296,7 @@ def create_app(
         except Exception:
             ollama_ok = False
         return {
+            "ok": True,
             "ollama": ollama_ok,
             "uvx": shutil.which("uvx") is not None,
             "model": manager.default_model,

@@ -378,19 +378,29 @@ async function init() {
       await selectSession(uiState.sessions[0].id);
     }
 
-    setInterval(refreshSessionsList, 5000);
+    document.getElementById('ws-status-pill')?.addEventListener('click', () => {
+      if (uiState.authExpired) location.reload();
+    });
+
+    // WS bağlıyken gereksiz 5sn REST polling yapma; sadece WS kopuksa yedek olarak yenile
+    setInterval(() => {
+      if (!isWSOpen() && !uiState.authExpired) refreshSessionsList();
+    }, 10000);
     setInterval(async () => {
+      if (uiState.authExpired) return;
       try {
         const h = await apiFetch('/api/health');
-        uiState.ollamaOnline = !!h.ollama;
-        const dotEl = document.getElementById('ollama-dot');
-        if (dotEl) dotEl.className = h.ollama ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-rose-500';
+        if (typeof h.ollama === 'boolean') {
+          uiState.ollamaOnline = !!h.ollama;
+          const dotEl = document.getElementById('ollama-dot');
+          if (dotEl) dotEl.className = h.ollama ? 'w-2 h-2 rounded-full bg-emerald-400' : 'w-2 h-2 rounded-full bg-rose-500';
+        }
         updateConnectionStatus();
       } catch (_) {
         uiState.wsConnected = false;
         updateConnectionStatus();
       }
-    }, 10000);
+    }, 15000);
   } catch (err) {
     showToast(`Başlatma hatası: ${err.message}`);
   }
