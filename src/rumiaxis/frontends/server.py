@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import secrets
 import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 import httpx
 import uvicorn
 import yaml
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -21,6 +23,55 @@ from rumiaxis.core.recipes import load_recipes
 from rumiaxis.web.runtime import BusyError, SessionManager
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "static"
+
+ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
+AUTH_COOKIE_NAME = "rumiaxis_token"
+AUTH_HEADER_NAME = "x-rumiaxis-token"
+
+
+def _extract_hostname(host_header: str) -> str:
+    raw = (host_header or "").strip().lower()
+    if not raw:
+        return ""
+    if raw.startswith("["):
+        end = raw.find("]")
+        return raw[1:end] if end != -1 else raw
+    return raw.split(":", 1)[0]
+
+
+def is_allowed_host(host_header: str | None) -> bool:
+    if not host_header:
+        return False
+    return _extract_hostname(host_header) in ALLOWED_LOCAL_HOSTS
+
+
+def is_allowed_origin(origin_header: str | None) -> bool:
+    if not origin_header:
+        return True
+    raw = origin_header.strip()
+    if not raw or raw.lower() == "null":
+        return False
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    return host in ALLOWED_LOCAL_HOSTS
+
+
+def _has_valid_token(
+    expected_token: str,
+    *,
+    header_token: str | None,
+    cookie_token: str | None,
+    query_token: str | None,
+) -> bool:
+    for candidate in (header_token, cookie_token, query_token):
+        if candidate and secrets.compare_digest(str(candidate), expected_token):
+            return True
+    return False
 
 
 class CreateSessionReq(BaseModel):
@@ -98,6 +149,7 @@ class SaveSessionRecipeReq(BaseModel):
 class PreflightRecipeReq(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     perm: str | None = None
+    session_id: str | None = None
 
 
 class ResumeSessionReq(BaseModel):
@@ -122,6 +174,15 @@ class CreateTriggerReq(BaseModel):
 
 class SelectWorkspaceReq(BaseModel):
     path: str
+    session_id: str | None = None
+
+
+class SetProfileReq(BaseModel):
+    profile: str
+
+
+class SetSubagentsReq(BaseModel):
+    enabled: bool
 
 
 def _load_recipes(root: Path) -> list[dict[str, Any]]:
@@ -137,20 +198,89 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         manager.hub.set_loop(asyncio.get_running_loop())
+        scheduler_task: asyncio.Task[None] | None = None
+        poll_interval = float(getattr(manager, "trigger_poll_interval_s", 15.0))
+
+        async def _trigger_scheduler_loop() -> None:
+            manager.trigger_scheduler_running = True
+            try:
+                while True:
+                    await asyncio.sleep(max(1.0, poll_interval))
+                    try:
+                        await asyncio.to_thread(manager.poll_triggers)
+                    except Exception:
+                        pass
+            except asyncio.CancelledError:
+                raise
+            finally:
+                manager.trigger_scheduler_running = False
+
+        if poll_interval > 0:
+            scheduler_task = asyncio.create_task(_trigger_scheduler_loop())
+            manager.trigger_scheduler_running = True
         try:
             yield
         finally:
+            if scheduler_task is not None:
+                scheduler_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await scheduler_task
+            manager.trigger_scheduler_running = False
             manager.hub.set_loop(None)
 
     app = FastAPI(title="RumiAxis v2 — Goose UX", lifespan=lifespan)
+    auth_token = secrets.token_urlsafe(32)
     app.state.manager = manager
+    app.state.auth_token = auth_token
+
+    @app.middleware("http")
+    async def security_middleware(request: Request, call_next):
+        host_hdr = request.headers.get("host")
+        if not is_allowed_host(host_hdr):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Geçersiz Host başlığı (yalnızca localhost izinlidir)."},
+            )
+        origin_hdr = request.headers.get("origin")
+        if origin_hdr is not None and not is_allowed_origin(origin_hdr):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Çapraz kaynak (Origin) isteği reddedildi."},
+            )
+        if request.url.path.startswith("/api/"):
+            ok = _has_valid_token(
+                auth_token,
+                header_token=request.headers.get(AUTH_HEADER_NAME),
+                cookie_token=request.cookies.get(AUTH_COOKIE_NAME),
+                query_token=request.query_params.get("token"),
+            )
+            if not ok:
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Yerel oturum kimlik doğrulama token'ı eksik veya geçersiz."},
+                )
+        return await call_next(request)
 
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.get("/")
-    def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+    def index() -> HTMLResponse:
+        html_raw = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        meta_tag = f'  <meta name="rumiaxis-token" content="{auth_token}" />\n'
+        if "</head>" in html_raw:
+            html_rendered = html_raw.replace("</head>", f"{meta_tag}</head>", 1)
+        else:
+            html_rendered = meta_tag + html_raw
+        resp = HTMLResponse(content=html_rendered)
+        resp.set_cookie(
+            key=AUTH_COOKIE_NAME,
+            value=auth_token,
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
+        return resp
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -170,13 +300,21 @@ def create_app(
         }
 
     @app.get("/api/workspace")
-    def get_workspace() -> dict[str, Any]:
-        return manager.get_workspace_info()
+    def get_workspace(session_id: str | None = Query(default=None)) -> dict[str, Any]:
+        try:
+            return manager.get_workspace_info(session_id=session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/workspace/select")
     def select_workspace(req: SelectWorkspaceReq) -> dict[str, Any]:
         try:
-            return {"ok": True, **manager.select_workspace(req.path)}
+            return {
+                "ok": True,
+                **manager.select_workspace(req.path, session_id=req.session_id),
+            }
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except BusyError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except PermissionError as exc:
@@ -233,7 +371,12 @@ def create_app(
         recipe_id: str, req: PreflightRecipeReq
     ) -> dict[str, Any]:
         try:
-            return manager.preflight_recipe(recipe_id, params=req.params, perm=req.perm)
+            return manager.preflight_recipe(
+                recipe_id,
+                params=req.params,
+                perm=req.perm,
+                session_id=req.session_id,
+            )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -290,11 +433,17 @@ def create_app(
         return {"tier": tier, "q": q, "items": items}
 
     @app.get("/api/files")
-    def files() -> dict[str, Any]:
-        return {"files": manager.list_workspace_files()}
+    def files(session_id: str | None = Query(default=None)) -> dict[str, Any]:
+        try:
+            return {"files": manager.list_workspace_files(session_id=session_id)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/files/upload")
-    async def upload_files(files: list[UploadFile] = File(...)) -> dict[str, Any]:
+    async def upload_files(
+        files: list[UploadFile] = File(...),
+        session_id: str | None = Query(default=None),
+    ) -> dict[str, Any]:
         max_bytes = 10 * 1024 * 1024
         uploaded: list[str] = []
         for uf in files:
@@ -305,17 +454,26 @@ def create_app(
                     detail=f"Dosya çok büyük (en fazla 10 MB): {uf.filename}",
                 )
             try:
-                rel = manager.save_uploaded_file(uf.filename or "upload.txt", data)
+                rel = manager.save_uploaded_file(
+                    uf.filename or "upload.txt", data, session_id=session_id
+                )
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             uploaded.append(rel)
-        return {"uploaded": uploaded, "files": manager.list_workspace_files()}
+        return {
+            "uploaded": uploaded,
+            "files": manager.list_workspace_files(session_id=session_id),
+        }
 
     @app.get("/api/triggers")
     def list_triggers_ep() -> dict[str, Any]:
         return {
             "triggers": manager.triggers.list_triggers(),
             "queue": manager.triggers.list_queue(),
+            "scheduler_running": bool(manager.trigger_scheduler_running),
+            "poll_interval_s": float(manager.trigger_poll_interval_s),
         }
 
     @app.post("/api/triggers")
@@ -591,6 +749,22 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return manager.build_snapshot(sess)
 
+    @app.post("/api/sessions/{session_id}/profile")
+    def set_profile(session_id: str, req: SetProfileReq) -> dict[str, Any]:
+        try:
+            return manager.set_session_profile(session_id, req.profile)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/sessions/{session_id}/subagents")
+    def set_subagents(session_id: str, req: SetSubagentsReq) -> dict[str, Any]:
+        try:
+            return manager.set_session_subagents(session_id, req.enabled)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.post("/api/tui")
     def tui_command(req: TuiReq) -> dict[str, Any]:
         try:
@@ -603,6 +777,24 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     async def _handle_ws(websocket: WebSocket, session_id: str) -> None:
+        host_hdr = websocket.headers.get("host")
+        origin_hdr = websocket.headers.get("origin")
+        if not is_allowed_host(host_hdr) or (
+            origin_hdr is not None and not is_allowed_origin(origin_hdr)
+        ):
+            await websocket.close(code=4403)
+            return
+
+        token_ok = _has_valid_token(
+            auth_token,
+            header_token=websocket.headers.get(AUTH_HEADER_NAME),
+            cookie_token=websocket.cookies.get(AUTH_COOKIE_NAME),
+            query_token=websocket.query_params.get("token"),
+        )
+        if not token_ok:
+            await websocket.close(code=4401)
+            return
+
         try:
             sess = manager.get_session(session_id)
         except KeyError:

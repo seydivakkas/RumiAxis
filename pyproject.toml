@@ -22,7 +22,13 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"rumiaxis.web" = ["static/*"]
+"rumiaxis.web" = ["static/*", "static/js/*", "static/js/renderers/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "live_llm: Gerçek yerel Ollama modeli (qwen3.5:4b) ile canlı uçtan uca doğrulama testi",
+]
+filterwarnings = [
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]

@@ -24,6 +24,7 @@ from rumiaxis.extensions.fs_core import FsCoreExtension
 from rumiaxis.extensions.memory_fts import MemoryExtension
 from rumiaxis.frontends.headless import HeadlessBridge
 from rumiaxis.hooks.auditor import Auditor, AuditorHook
+from rumiaxis.hooks.budget_guard import BudgetGuardHook
 from rumiaxis.hooks.checkpoint import CheckpointHook
 from rumiaxis.hooks.fault_injector import PROFILES, FaultInjectorHook
 from rumiaxis.hooks.loop_guard import LoopGuardHook
@@ -108,17 +109,29 @@ def run_reconciliation_one(
         ext_mgr.register(MemoryExtension(wm, pm))
 
     if flags["use_recovery"]:
-        hooks.append(LoopGuardHook(max_repeat=3))
+        hooks.append(
+            BudgetGuardHook(
+                max_steps=max_steps,
+                max_tokens=30000,
+                wm=wm,
+                tracer=tracer,
+            )
+        )
+        hooks.append(LoopGuardHook(max_repeat=3, max_loop_breaks=2, wm=wm, tracer=tracer))
 
     if flags["use_auditor"]:
         ro_reg = registry.subset(
             {"read_file", "read_lines", "search_in_file", "list_files", "calculator"}
         )
+        # 4B küçük modellerde kendini hakem yapma döngüsünü önlemek için deterministik doğrulama öncelikli
         hooks.append(
             AuditorHook(
-                Auditor(llm, ro_reg, fail_closed=True, structured_json=True, tracer=tracer),
+                Auditor(llm, ro_reg, max_steps=2, fail_closed=True, structured_json=True, tracer=tracer),
                 wm,
                 tracer=tracer,
+                deterministic_only=True,
+                max_audits_per_run=2,
+                verify_json_writes=True,
             )
         )
 
@@ -128,14 +141,23 @@ def run_reconciliation_one(
                 registry,
                 wm,
                 ui,
-                policy=Policy(backoff_base_s=backoff_base_s),
+                policy=Policy(backoff_base_s=backoff_base_s, max_replans=1),
                 tracer=tracer,
                 session=session,
+                branch_on_replan=False,
             )
         )
 
     if flags["use_memory"]:
-        hooks.append(WorkingMemoryHook(wm, keep_last_turns=4))
+        hooks.append(
+            WorkingMemoryHook(
+                wm,
+                keep_last_turns=6,
+                max_fact_chars=320,
+                compact_threshold_tokens=5600,
+                tracer=tracer,
+            )
+        )
         assert store is not None
         hooks.append(CheckpointHook(store, state, session))
 
@@ -203,11 +225,13 @@ def run_reconciliation_smoke(
     think: bool = False,
     conditions: list[str] | None = None,
     faults: list[str] | None = None,
+    seeds: list[int] | None = None,
     backoff_base_s: float = 0.2,
     report_path: Path | None = None,
 ) -> tuple[list[dict[str, Any]], Path, Path]:
     conds = conditions or ["baseline", "stateful", "full"]
     flts = faults or ["none", "refunds_page2_timeout"]
+    seed_list = list(seeds) if seeds is not None else [0]
     out_dir.mkdir(parents=True, exist_ok=True)
     csv_path = out_dir / "reconciliation_smoke.csv"
 
@@ -221,34 +245,35 @@ def run_reconciliation_smoke(
         tasks=["reconciliation_v1"],
         conditions=conds,
         faults=flts,
-        task_seeds=[0],
-        fault_seeds=[0],
+        task_seeds=seed_list,
+        fault_seeds=seed_list,
     )
 
     rows: list[dict[str, Any]] = []
     with csv_path.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=RECON_FIELDS)
         writer.writeheader()
-        for fault in flts:
-            for cond in conds:
-                row = run_reconciliation_one(
-                    cond,
-                    fault,
-                    llm,
-                    out_dir,
-                    model=model,
-                    think=think,
-                    seed=0,
-                    backoff_base_s=backoff_base_s,
-                )
-                writer.writerow(row)
-                fh.flush()
-                rows.append(row)
-                print(
-                    f"{row['run_id']} -> pass={row['full_pass']} "
-                    f"checks={row['checks_ratio']} ev={row['evidence_ratio']} "
-                    f"faults={row['faults_injected']} status={row['status']}"
-                )
+        for seed in seed_list:
+            for fault in flts:
+                for cond in conds:
+                    row = run_reconciliation_one(
+                        cond,
+                        fault,
+                        llm,
+                        out_dir,
+                        model=model,
+                        think=think,
+                        seed=seed,
+                        backoff_base_s=backoff_base_s,
+                    )
+                    writer.writerow(row)
+                    fh.flush()
+                    rows.append(row)
+                    print(
+                        f"{row['run_id']} -> pass={row['full_pass']} "
+                        f"checks={row['checks_ratio']} ev={row['evidence_ratio']} "
+                        f"faults={row['faults_injected']} tok={row['prompt_tokens']} status={row['status']}"
+                    )
 
     md_lines = [
         "# Satış ve İade Mutabakatı — 6 Koşuluk Duman Testi Raporu",

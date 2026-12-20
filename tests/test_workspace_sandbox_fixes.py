@@ -158,7 +158,7 @@ def test_workspace_api_select_security_and_persistence(tmp_path: Path) -> None:
     ssh_dir.mkdir()
 
     app = create_app(config_path=cfg, llm_factory=lambda _m: _MockLLM())
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         info = client.get("/api/workspace").json()
         assert info["label"] == "./workspace"
         assert any(p["label"] == "./demo_workspace" for p in info["presets"])
@@ -212,8 +212,9 @@ def test_demo_workspace_and_ui_workspace_picker_exist() -> None:
     ):
         assert (demo / fname).is_file(), f"Eksik demo dosyası: {fname}"
 
-    html = (root / "src" / "rumiaxis" / "web" / "static" / "index.html").read_text(encoding="utf-8")
-    js = (root / "src" / "rumiaxis" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    static_dir = root / "src" / "rumiaxis" / "web" / "static"
+    html = (static_dir / "index.html").read_text(encoding="utf-8")
+    js = "\n".join(p.read_text(encoding="utf-8") for p in sorted(static_dir.rglob("*.js")))
     assert 'id="btn-workspace-picker"' in html
     assert 'id="workspace-popover"' in html
     assert "/api/workspace/select" in js

@@ -173,7 +173,7 @@ def test_web_triggers_rest_api_approve_and_reject(tmp_path: Path):
     cfg_path = tmp_path / "configs" / "full.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     app = create_app(config_path=cfg_path, llm_factory=lambda _m: _DummyLLM())
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token})
 
     # Klasör tetikleyicisi ekle (r4 -> workspace_write -> onay kuyruğu)
     c_res = client.post(

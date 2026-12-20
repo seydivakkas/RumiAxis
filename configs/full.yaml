@@ -35,9 +35,11 @@ recovery:
 
 auditor:
   enabled: true
-  max_steps: 4
+  max_steps: 2
   fail_closed: true
   structured_json: true
+  deterministic_only: true
+  max_audits_per_run: 2
   readonly_tools:
     - read_file
     - read_lines

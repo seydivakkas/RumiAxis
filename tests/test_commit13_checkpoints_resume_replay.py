@@ -204,7 +204,7 @@ def test_web_pause_resume_checkpoints_and_replay_endpoints(tmp_path: Path):
             return LLMResponse("Tamamlandı.", [], 30, 8, 0.01)
 
     app = create_app(config_path=cfg_path, llm_factory=lambda _m: _TwoRunLLM())
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token})
 
     sess = client.post("/api/sessions", json={"perm": "smart"}).json()
     sid = sess["session"]["id"]

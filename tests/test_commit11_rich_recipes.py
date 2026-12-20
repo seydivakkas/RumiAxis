@@ -104,7 +104,7 @@ def test_apply_recipe_endpoint_binds_profile_extensions_and_htn_plan(tmp_path: P
     cfg_path = tmp_path / "configs" / "full.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     app = create_app(config_path=cfg_path, llm_factory=lambda _m: _DummyLLM())
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token})
 
     # GET /api/recipes zengin alanları döndürmeli
     list_res = client.get("/api/recipes").json()

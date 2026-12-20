@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import re
+import shlex
 import shutil
 import subprocess
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
@@ -72,13 +74,226 @@ def resolve_docker_image(
         return default_image
     return clean
 
-_DENY_PATTERNS = (
-    "rm -rf /",
-    "rm -rf /*",
-    "mkfs.",
-    ":(){ :|:& };:",
-    "dd if=/dev/",
+_INLINE_INTERPRETER_FLAGS: dict[str, set[str]] = {
+    "python": {"-c"},
+    "python3": {"-c"},
+    "py": {"-c"},
+    "node": {"-e", "--eval", "-p", "--print"},
+    "perl": {"-e", "-E"},
+    "ruby": {"-e"},
+    "php": {"-r"},
+    "bash": {"-c"},
+    "sh": {"-c"},
+    "zsh": {"-c"},
+    "dash": {"-c"},
+    "cmd": {"/c", "/k"},
+    "cmd.exe": {"/c", "/k"},
+    "powershell": {"-c", "-command", "-enc", "-encodedcommand"},
+    "powershell.exe": {"-c", "-command", "-enc", "-encodedcommand"},
+    "pwsh": {"-c", "-command", "-enc", "-encodedcommand"},
+}
+
+_SENSITIVE_ARG_FRAGMENTS = (
+    "/.ssh",
+    "\\.ssh",
+    "~/.ssh",
+    "/.aws",
+    "\\.aws",
+    "/etc/passwd",
+    "/etc/shadow",
+    "c:\\windows",
+    "c:/windows",
+    ".env",
+    "id_rsa",
+    "id_ed25519",
 )
+
+_SHELL_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||[;|\n])\s*")
+_FORK_BOMB_RE = re.compile(r":\s*\(\s*\)\s*\{")
+
+
+@dataclass(frozen=True)
+class CommandInspection:
+    allowed: bool
+    classification: str  # "read_only" | "mutating" | "dangerous"
+    reason: str = ""
+    tokens: tuple[str, ...] = ()
+
+
+def _split_command_segments(command: str) -> list[list[str]]:
+    segments: list[list[str]] = []
+    for raw_seg in _SHELL_SPLIT_RE.split(command):
+        seg = raw_seg.strip()
+        if not seg:
+            continue
+        try:
+            toks = shlex.split(seg, posix=True)
+        except ValueError:
+            toks = seg.split()
+        if toks:
+            segments.append(toks)
+    return segments
+
+
+def analyze_shell_command(
+    command: str,
+    *,
+    workdir: Path | None = None,
+    docker_isolated: bool = False,
+) -> CommandInspection:
+    """Kabuk komutunu shlex ile yapısal olarak ayrıştırıp güvenlik ve çalışma dizini sınırlarını denetler.
+
+    Not: Gerçek süreç/dosya-sistemi/ağ izolasyonu yalnızca Docker konteyner modunda sağlanır.
+    Bu analiz katmanı bilinen tehlikeli kalıpları, boşluk/bayrak bypass'larını ve host modunda
+    çalışma dizini dışına çıkma girişimlerini yapısal olarak yakalar.
+    """
+    cleaned = (command or "").strip()
+    if not cleaned:
+        return CommandInspection(False, "dangerous", "Boş kabuk komutu çalıştırılamaz.")
+
+    if _FORK_BOMB_RE.search(cleaned):
+        return CommandInspection(False, "dangerous", "Fork bomb kalıbı engellendi.")
+
+    segments = _split_command_segments(cleaned)
+    all_tokens = tuple(t for seg in segments for t in seg)
+
+    # Komut içi alt-kabuk (subshell) kullanımı host modunda yapısal risktir
+    if not docker_isolated and ("$(" in cleaned or "`" in cleaned):
+        return CommandInspection(
+            False,
+            "dangerous",
+            "Docker izolasyonu kapalıyken alt-kabuk ikamesi ($() / backtick) engellendi.",
+            tokens=all_tokens,
+        )
+
+    read_only_bins = {
+        "echo",
+        "pwd",
+        "true",
+        "false",
+        "date",
+        "uname",
+        "whoami",
+        "head",
+        "tail",
+        "wc",
+        "cat",
+        "pytest",
+    }
+    classification = "read_only"
+
+    for seg in segments:
+        raw_bin = seg[0]
+        bin_name = Path(raw_bin.replace("\\", "/")).name.lower()
+        args = seg[1:]
+
+        if bin_name not in read_only_bins:
+            classification = "mutating"
+
+        # 1) rm / del / rmdir yıkıcı bayrak & kök dizin kontrolü (boşluk/ayrı bayrak bypass'ı dahil)
+        if bin_name in ("rm", "del", "erase", "rmdir", "remove-item"):
+            flags: set[str] = set()
+            targets: list[str] = []
+            for a in args:
+                al = a.lower()
+                if al.startswith("--"):
+                    flags.add(al)
+                elif al.startswith("-") and len(al) > 1:
+                    for ch in al[1:]:
+                        flags.add(f"-{ch}")
+                else:
+                    targets.append(a)
+            recursive = ("-r" in flags) or ("-R" in flags) or ("--recursive" in flags)
+            force = ("-f" in flags) or ("--force" in flags)
+            for t in targets:
+                norm_t = t.replace("\\", "/").strip()
+                if norm_t in ("/", "/*", "~", "~/", ".", "./", "..", "../") or re.match(
+                    r"^[a-zA-Z]:/?\*?$", norm_t
+                ):
+                    return CommandInspection(
+                        False,
+                        "dangerous",
+                        f"Kök veya üst dizin silme girişimi engellendi: {bin_name} {t}",
+                        tokens=all_tokens,
+                    )
+                if recursive and force and (norm_t.startswith("/") or ".." in norm_t.split("/")):
+                    return CommandInspection(
+                        False,
+                        "dangerous",
+                        f"Yıkıcı özyinelemeli silme engellendi: {bin_name} {t}",
+                        tokens=all_tokens,
+                    )
+
+        # 2) Disk/sistem seviyesi yıkıcı araçlar
+        if bin_name.startswith("mkfs") or bin_name in ("fdisk", "parted", "shutdown", "reboot", "halt", "format"):
+            return CommandInspection(
+                False,
+                "dangerous",
+                f"Sistem/disk yıkıcı komut engellendi: {bin_name}",
+                tokens=all_tokens,
+            )
+        if bin_name == "dd" and any(
+            a.lower().startswith(("if=/dev/", "of=/dev/")) for a in args
+        ):
+            return CommandInspection(
+                False,
+                "dangerous",
+                "Ham aygıt dd işlemi engellendi.",
+                tokens=all_tokens,
+            )
+
+        # 3) Satır içi yorumlayıcı / kabuk enjeksiyonu (Docker kapalıyken engelli)
+        if not docker_isolated and bin_name in _INLINE_INTERPRETER_FLAGS:
+            banned_flags = _INLINE_INTERPRETER_FLAGS[bin_name]
+            lower_args = [a.lower() for a in args]
+            if any(a in banned_flags for a in lower_args) or bin_name in (
+                "powershell",
+                "powershell.exe",
+                "pwsh",
+            ):
+                return CommandInspection(
+                    False,
+                    "dangerous",
+                    f"Docker izolasyonu kapalıyken satır içi yorumlayıcı/kabuk engellendi: {bin_name}",
+                    tokens=all_tokens,
+                )
+
+        # 4) Çalışma dizini dışına çıkma (path traversal / mutlak sistem yolu / hassas dosya) kontrolü
+        if not docker_isolated:
+            for a in args:
+                al = a.replace("\\", "/").lower()
+                if ".." in [part for part in al.split("/") if part]:
+                    return CommandInspection(
+                        False,
+                        "dangerous",
+                        f"Çalışma dizini dışına çıkan üst dizin ('..') argümanı engellendi: {a}",
+                        tokens=all_tokens,
+                    )
+                for frag in _SENSITIVE_ARG_FRAGMENTS:
+                    if frag in al or frag in a.lower():
+                        return CommandInspection(
+                            False,
+                            "dangerous",
+                            f"Hassas yol erişimi engellendi: {a}",
+                            tokens=all_tokens,
+                        )
+                if workdir is not None and (al.startswith("/") or re.match(r"^[a-z]:/", al)):
+                    # Sadece flag olmayan mutlak dosya yollarını kontrol et
+                    if not a.startswith("-"):
+                        try:
+                            cand = Path(a).resolve()
+                            base = workdir.resolve()
+                            if cand != base and base not in cand.parents:
+                                return CommandInspection(
+                                    False,
+                                    "dangerous",
+                                    f"Çalışma dizini dışındaki mutlak yol engellendi: {a}",
+                                    tokens=all_tokens,
+                                )
+                        except Exception:
+                            pass
+
+    return CommandInspection(True, classification, "", tokens=all_tokens)
 
 # stdout/stderr içindeki olası gizli anahtar ve kimlik bilgilerini maskeleyen kalıplar
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -256,12 +471,15 @@ class ShellSandboxExtension:
                 log_generic("sandbox.completed", step=step, **payload)
 
     def _run_cmd(self, workdir: Path, command: str, ctx: RunContext | None = None) -> str:
-        lowered = command.strip().lower()
-        for bad in _DENY_PATTERNS:
-            if bad in lowered:
-                raise PermissionError(f"Tehlikeli komut engellendi: {bad}")
-
         base = workdir.resolve()
+        inspection = analyze_shell_command(
+            command,
+            workdir=base,
+            docker_isolated=bool(self.docker_image),
+        )
+        if not inspection.allowed:
+            raise PermissionError(f"Tehlikeli komut engellendi: {inspection.reason}")
+
         base.mkdir(parents=True, exist_ok=True)
         ro_mounts = self._effective_ro_mounts(ctx)
         t0 = time.perf_counter()
@@ -402,6 +620,8 @@ class ShellSandboxExtension:
             else "Workspace içinde host execution komutu çalıştır (sandbox değil; allow_host_exec gerektirir). "
             "Klasör/dosya keşfi için kullanma; list_dir veya search_files kullan."
         )
+        # Docker kapalıyken gerçek izolasyon yoktur: insan onayını bypass'sız zorunlu kılmak için risk="destructive"
+        tool_risk = "exec_or_external" if self.docker_image else "destructive"
         return [
             ToolSpec(
                 name="run_shell",
@@ -416,7 +636,7 @@ class ShellSandboxExtension:
                     "required": ["command"],
                 },
                 fn=run_shell,
-                risk="exec_or_external",
+                risk=tool_risk,
             )
         ]
 

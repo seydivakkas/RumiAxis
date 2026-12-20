@@ -40,8 +40,8 @@ def test_shell_sandbox_runs_in_workdir_and_respects_approval(tmp_path: Path):
     tool_msgs1 = [m["content"] for m in sess1.messages() if m.get("role") == "tool"]
     assert "permission_denied" in tool_msgs1[0]
 
-    # Onay verilirse workspace içinde çalışır
-    allow_ui = HeadlessBridge(auto_approve={"read_only", "workspace_write", "exec_or_external"})
+    # Docker kapalıyken host execution 'destructive' risk sınıfındadır; açık onay verilirse workspace içinde çalışır
+    allow_ui = HeadlessBridge(auto_approve={"read_only", "workspace_write", "exec_or_external", "destructive"})
     ok_llm = FakeLLM(
         [
             LLMResponse("", [ToolCall("run_shell", {"command": "echo rumiaxis > out.txt && cat out.txt"})]),

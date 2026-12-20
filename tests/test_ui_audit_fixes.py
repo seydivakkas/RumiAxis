@@ -104,7 +104,7 @@ def _wait_idle(client: TestClient, sid: str, timeout: float = 5.0) -> dict:
 def test_session_delete_and_archive(tmp_path: Path) -> None:
     cfg = _make_cfg(tmp_path)
     app = create_app(config_path=cfg, llm_factory=lambda _m: ScriptedLLM([]))
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         s1 = client.post("/api/sessions", json={}).json()
         sid = s1["session"]["id"]
         mgr = app.state.manager
@@ -189,7 +189,7 @@ def test_experiments_summary_reads_manifests_and_csvs(tmp_path: Path) -> None:
     )
 
     app = create_app(config_path=cfg, llm_factory=lambda _m: ScriptedLLM([]))
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         r = client.get("/api/experiments/summary")
         assert r.status_code == 200
         body = r.json()
@@ -229,7 +229,7 @@ def test_plan_bare_and_with_task_under_readonly_profile(tmp_path: Path) -> None:
         ]
     )
     app = create_app(config_path=cfg, llm_factory=lambda _m: llm)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         s = client.post("/api/sessions", json={"profile": "research-readonly"}).json()
         sid = s["session"]["id"]
 
@@ -267,7 +267,7 @@ def test_audit_fallback_recipe_verify_and_tui(tmp_path: Path) -> None:
         ]
     )
     app = create_app(config_path=cfg, llm_factory=lambda _m: llm)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         s = client.post("/api/sessions", json={}).json()
         sid = s["session"]["id"]
 
@@ -302,8 +302,9 @@ def test_audit_fallback_recipe_verify_and_tui(tmp_path: Path) -> None:
 
 def test_frontend_contains_resizers_delete_and_dynamic_ablation() -> None:
     root = Path(__file__).resolve().parents[1]
-    html = (root / "src" / "rumiaxis" / "web" / "static" / "index.html").read_text(encoding="utf-8")
-    js = (root / "src" / "rumiaxis" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    static_dir = root / "src" / "rumiaxis" / "web" / "static"
+    html = (static_dir / "index.html").read_text(encoding="utf-8")
+    js = "\n".join(p.read_text(encoding="utf-8") for p in sorted(static_dir.rglob("*.js")))
 
     assert 'id="resizer-left"' in html
     assert 'id="resizer-right"' in html

@@ -54,7 +54,7 @@ def _make_test_app(tmp_path: Path, allow_host_shell: bool = False):
 def test_recipe_crud_and_save_session_as_recipe(tmp_path: Path):
     app, ws = _make_test_app(tmp_path)
     (ws / "a.txt").write_text("merhaba\n", encoding="utf-8")
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token})
 
     # 1) POST /api/recipes ile yeni özel tarif oluştur (Türkçe karakterli ad -> güvenli slug)
     created = client.post(
@@ -161,7 +161,7 @@ def test_recipe_preflight_detects_missing_files_and_sandbox_blockers(tmp_path: P
 
     # REST /api/recipes/{id}/preflight ucu da çalışmalı
     app, _ = _make_test_app(tmp_path / "web", allow_host_shell=False)
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token})
     r_pf = client.post("/api/recipes/r1/preflight", json={"params": {"target_file": "app.py"}})
     assert r_pf.status_code == 200
     assert r_pf.json()["ok"] is False  # r1 shell_sandbox istiyor ve kapalı

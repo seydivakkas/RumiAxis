@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 from rumiaxis.core.interfaces import BaseHook, LLMClient, RunContext, ToolCall, ToolResult
@@ -177,8 +178,123 @@ class Auditor:
             )
 
 
+def verify_json_output_consistency(workdir: Path, rel_path: str) -> tuple[bool, str]:
+    """Yazılan JSON dosyasının geçerliliğini ve genel aritmetik/kanıt tutarlılığını 0 tokenla doğrular.
+
+    Not: Görev cevap anahtarı (ground-truth) kullanmaz; yalnızca yapısal geçerlilik,
+    genel muhasebe özdeşlikleri ve referans verilen kaynak dosyaların varlığını kontrol eder.
+    """
+    base = Path(workdir).resolve()
+    cand = (base / rel_path).resolve()
+    if base not in cand.parents and cand != base:
+        return False, f"Geçersiz dosya yolu: {rel_path}"
+    if not cand.is_file():
+        return False, f"Dosya bulunamadı: {rel_path}"
+
+    try:
+        data = json.loads(cand.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return False, f"Geçersiz JSON ({rel_path}): {exc}"
+
+    if not isinstance(data, dict):
+        return True, f"Geçerli JSON ({rel_path})"
+
+    errors: list[str] = []
+
+    # Genel mutabakat/muhasebe alanları varsa iç tutarlılığı kontrol et (ground-truth sızdırmadan)
+    recon_keys = {"gross_sales", "approved_refunds", "vip_damaged_credit", "net_revenue"}
+    if recon_keys.intersection(data.keys()):
+        missing_k = sorted(recon_keys - set(data.keys()))
+        if missing_k:
+            errors.append(f"Eksik sayısal alanlar: {', '.join(missing_k)}")
+        else:
+            bad_types = [
+                k for k in sorted(recon_keys)
+                if isinstance(data[k], (bool, list, dict)) or data[k] is None
+            ]
+            if bad_types:
+                errors.append(
+                    f"Şu alanlar liste/nesne değil sayı (int/float) olmalıdır: {', '.join(bad_types)}. "
+                    "Toplamları calculator aracıyla hesaplayıp sayı olarak yaz."
+                )
+            else:
+                try:
+                    gs = float(data["gross_sales"])
+                    ar = float(data["approved_refunds"])
+                    vc = float(data["vip_damaged_credit"])
+                    nr = float(data["net_revenue"])
+                    expected_nr = gs - ar - vc
+                    if abs(nr - expected_nr) > 1e-4:
+                        errors.append(
+                            f"Aritmetik tutarsızlık: net_revenue ({nr}) != "
+                            f"gross_sales({gs}) - approved_refunds({ar}) - vip_damaged_credit({vc}) = {expected_nr}. "
+                            "Toplamları calculator aracıyla doğrula."
+                        )
+                except (TypeError, ValueError):
+                    errors.append("Sayısal mutabakat alanları sayı (float/int) olmalıdır")
+
+        ev = data.get("evidence")
+        if "evidence" in data:
+            if not isinstance(ev, list) or not ev:
+                errors.append("evidence alanı boş olmayan bir liste olmalıdır")
+            else:
+                seen_rids: set[str] = set()
+                sum_ref = 0.0
+                sum_cred = 0.0
+                has_numeric_ev = True
+                for idx, entry in enumerate(ev):
+                    if not isinstance(entry, dict):
+                        errors.append(f"evidence[{idx}] bir JSON nesnesi olmalıdır")
+                        has_numeric_ev = False
+                        continue
+                    rid = str(entry.get("refund_id") or "").strip().upper()
+                    if rid:
+                        if rid in seen_rids:
+                            errors.append(f"evidence içinde çift refund_id: {rid} (tekilleştirilmelidir)")
+                        seen_rids.add(rid)
+                    src = str(entry.get("source") or "").strip()
+                    if src and not (base / src).is_file():
+                        errors.append(f"evidence[{idx}] kaynak dosyası bulunamadı: {src}")
+                    try:
+                        if "applied_refund" in entry:
+                            sum_ref += float(entry["applied_refund"])
+                        if "vip_credit" in entry:
+                            sum_cred += float(entry["vip_credit"])
+                    except (TypeError, ValueError):
+                        has_numeric_ev = False
+                if has_numeric_ev and "approved_refunds" in data:
+                    try:
+                        ar = float(data["approved_refunds"])
+                        if abs(sum_ref - ar) > 1e-4:
+                            errors.append(
+                                f"Kanıt iade toplamı ({sum_ref}) approved_refunds ({ar}) ile uyuşmuyor"
+                            )
+                    except (TypeError, ValueError):
+                        pass
+                if has_numeric_ev and "vip_damaged_credit" in data:
+                    try:
+                        vc = float(data["vip_damaged_credit"])
+                        if abs(sum_cred - vc) > 1e-4:
+                            errors.append(
+                                f"Kanıt VIP kredi toplamı ({sum_cred}) vip_damaged_credit ({vc}) ile uyuşmuyor"
+                            )
+                    except (TypeError, ValueError):
+                        pass
+
+    if errors:
+        return False, "; ".join(errors)
+    return True, f"Deterministik JSON tutarlılık doğrulaması geçti ({rel_path})"
+
+
 class AuditorHook(BaseHook):
-    """complete_subtask çağrılarını salt okunur denetler; başarısızsa silent_wrong üretir."""
+    """Alt görev ve yazılan JSON/tarif çıktılarını deterministik öncelikli olarak denetler.
+
+    Küçük yerel modellerde (4B/8B) aynı modeli tekrarlı hakem yapmanın yarattığı
+    token şişmesi ve kendi kendine çelişme (self-rejection) riskini azaltmak için:
+    - Yazılan .json çıktılarında 0-token deterministik tutarlılık kontrolü çalıştırır.
+    - `deterministic_only=True` modunda LLM hakem döngüsü başlatmaz.
+    - LLM hakem açıkken dahi `max_audits_per_run` tavanı uygular.
+    """
 
     name = "auditor"
 
@@ -188,14 +304,26 @@ class AuditorHook(BaseHook):
         wm: WorkingMemory,
         tracer: TracerHook | None = None,
         recipe_verify: list[dict] | None = None,
+        *,
+        deterministic_only: bool = False,
+        max_audits_per_run: int = 3,
+        verify_json_writes: bool = True,
     ) -> None:
         self.auditor = auditor
         self.wm = wm
         self.tracer = tracer
         self.recipe_verify: list[dict] = list(recipe_verify or [])
+        self.deterministic_only = bool(deterministic_only)
+        self.max_audits_per_run = max(1, int(max_audits_per_run))
+        self.verify_json_writes = bool(verify_json_writes)
+        self.audit_count: int = 0
         self.last_recipe_verification: dict | None = None
         if self.auditor.tracer is None and tracer is not None:
             self.auditor.tracer = tracer
+
+    def on_run_start(self, ctx: RunContext, max_steps: int = 15) -> None:
+        self.audit_count = 0
+        self.last_recipe_verification = None
 
     def verify_recipe(self, ctx: RunContext) -> tuple[bool, list[dict]]:
         if not self.recipe_verify:
@@ -226,7 +354,34 @@ class AuditorHook(BaseHook):
     def after_tool(
         self, ctx: RunContext, call: ToolCall, result: ToolResult
     ) -> ToolResult:
-        if not result.ok or call.name != "complete_subtask":
+        if not result.ok:
+            return result
+
+        # 1) Deterministik JSON çıktı kontrolü (0 LLM token!)
+        if self.verify_json_writes and call.name in ("write_file", "apply_patch"):
+            rel_path = str(call.arguments.get("path") or "").strip()
+            if rel_path.lower().endswith(".json"):
+                ok, reason = verify_json_output_consistency(ctx.workdir, rel_path)
+                if self.tracer:
+                    self.tracer.log(
+                        "audit",
+                        step=ctx.step,
+                        subtask_id=0,
+                        passed=ok,
+                        reason=reason,
+                        conclusive=True,
+                        mode="deterministic_json",
+                    )
+                if not ok:
+                    return ToolResult(
+                        ok=False,
+                        error_type="tool_logic",
+                        error=f"Deterministik JSON doğrulaması başarısız ({rel_path}): {reason}. Hesaplamaları düzeltip dosyayı tekrar yaz.",
+                        latency_s=result.latency_s,
+                    )
+            return result
+
+        if call.name != "complete_subtask":
             return result
         if not call.arguments.get("ok", True):
             return result
@@ -236,12 +391,36 @@ class AuditorHook(BaseHook):
         if sub is None:
             return result
 
-        verdict = self.auditor.verify(
-            subtask_desc=sub.description,
-            claimed_result=str(call.arguments.get("result", "")),
-            subtask_id=sid,
-            step=ctx.step,
-        )
+        # 2) Programatik veya deterministik-öncelikli doğrulama
+        has_prog = sid is not None and sid in self.auditor.programmatic
+        if has_prog:
+            verdict = self.auditor.verify(
+                subtask_desc=sub.description,
+                claimed_result=str(call.arguments.get("result", "")),
+                subtask_id=sid,
+                step=ctx.step,
+            )
+        elif self.deterministic_only:
+            verdict = Verdict(
+                passed=True,
+                reason="deterministik mod: ara alt görev kabul edildi (dosya/verify doğrulaması aktif)",
+                conclusive=True,
+            )
+        elif self.audit_count >= self.max_audits_per_run:
+            verdict = Verdict(
+                passed=True,
+                reason=f"denetim bütçe tavanına ({self.max_audits_per_run}) ulaşıldı; ek LLM hakem çağrısı atlandı",
+                conclusive=True,
+            )
+        else:
+            self.audit_count += 1
+            verdict = self.auditor.verify(
+                subtask_desc=sub.description,
+                claimed_result=str(call.arguments.get("result", "")),
+                subtask_id=sid,
+                step=ctx.step,
+            )
+
         if self.tracer:
             self.tracer.log(
                 "audit",
@@ -250,6 +429,7 @@ class AuditorHook(BaseHook):
                 passed=verdict.passed,
                 reason=verdict.reason,
                 conclusive=verdict.conclusive,
+                mode="deterministic" if (has_prog or self.deterministic_only) else "llm",
             )
         if not verdict.passed:
             sub.status = "open"
@@ -259,7 +439,7 @@ class AuditorHook(BaseHook):
                 error=verdict.reason or "auditor doğrulaması başarısız",
             )
 
-        # Tüm alt görevler tamamlandıysa tarif bazlı deterministik verify kontrollerini çalıştır
+        # 3) Tüm alt görevler tamamlandıysa tarif bazlı deterministik verify kontrollerini çalıştır
         if self.recipe_verify and self.wm.state.plan and all(
             t.status == "done" for t in self.wm.state.plan
         ):

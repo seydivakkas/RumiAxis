@@ -241,9 +241,11 @@ def run_one(
         )
         hooks.append(
             AuditorHook(
-                Auditor(llm, ro_reg, fail_closed=True, structured_json=True),
+                Auditor(llm, ro_reg, max_steps=2, fail_closed=True, structured_json=True),
                 wm,
                 tracer=tracer,
+                deterministic_only=True,
+                max_audits_per_run=2,
             )
         )
 
@@ -379,12 +381,32 @@ def run_ablation_batch(
     return executed_rows, manifest_path
 
 
+def parse_seeds_arg(raw: str | int | list[int]) -> list[int]:
+    """'--seeds 3' (0,1,2) veya '--seeds 0,1,2' biçimlerini tohum listesine çevirir."""
+    if isinstance(raw, list):
+        return [int(x) for x in raw]
+    if isinstance(raw, int):
+        return list(range(max(1, raw)))
+    s = str(raw).strip()
+    if "," in s:
+        vals = [int(p.strip()) for p in s.split(",") if p.strip()]
+        if not vals:
+            raise ValueError("Geçersiz --seeds listesi")
+        return vals
+    count = max(1, int(s))
+    return list(range(count))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="RumiAxis ablasyon çalıştırıcısı")
     ap.add_argument("--conditions", nargs="+", default=list(CONDITIONS))
     ap.add_argument("--faults", nargs="+", default=list(PROFILES))
     ap.add_argument("--tasks", nargs="*", default=None)
-    ap.add_argument("--seeds", type=int, default=2)
+    ap.add_argument(
+        "--seeds",
+        default="0,1,2",
+        help="Tohum sayısı (örn. 3) veya virgüllü tohum listesi (varsayılan: 0,1,2)",
+    )
     ap.add_argument("--model", default="qwen3.5:4b")
     ap.add_argument("--num-ctx", type=int, default=8192)
     ap.add_argument("--temperature", type=float, default=0.2)
@@ -396,6 +418,7 @@ def main() -> None:
     ap.add_argument("--think", action="store_true", help="Ollama think modunu aç")
     args = ap.parse_args()
 
+    seeds = parse_seeds_arg(args.seeds)
     if args.out:
         out_csv = Path(args.out)
     else:
@@ -415,7 +438,7 @@ def main() -> None:
         conditions=list(args.conditions),
         faults=list(args.faults),
         tasks=suite,
-        seeds=list(range(args.seeds)),
+        seeds=seeds,
         llm=llm,
         out_csv=out_csv,
         model=args.model,

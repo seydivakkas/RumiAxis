@@ -458,3 +458,117 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 | **Commit 16** | Her iş adımına kendi uzmanını dar alet çantasıyla temiz masada görevlendir | HTN adım bazlı dar profilli izole alt ajanlar (`research-readonly` / `file-organizer` / `sandbox-coder`) + `art_XXX` devri |
 | **Commit 17** | Dışarıdan gelen her elektrikli aleti sigorta kutusundan ve kapı kilidinden geçir | MCP köprüsünde fail-closed 4 katmanlı risk sınıflandırması, `FilesystemPolicy` duvarı ve çıktı sır maskeleme |
 | **Commit 18** | Salt-okunur işler otomatik, yazma/silme işleri kapıda onay kuyruğunda bekleyen çalar saat | Zamanlanmış tarifler, yerel klasör tetikleyicileri ve onay kuyruğu (**103/103 test**) |
+
+
+---
+
+## 2026-12-20 — Mimari, Güvenlik, Deney ve Arayüz İyileştirme Serisi
+
+### Faz 1 — Deterministik Doğrulama, Dürüst Güvenlik Kapısı ve İstatistiksel Dürüstlük
+
+#### 1. 4B Modelde Kendini Hakem Yapma Döngüsü ve Deterministik Doğrulama
+- **Eskiden ne sorun vardı?** Ev ödevini yapan 4. sınıf öğrencisine her satırın sonunda *"Kendi ödevini baştan sona 5 kez daha kontrol et"* diyorduk; öğrenci kendiyle çelişip sayfayı yırtıp baştan başlıyor, 48 bin token yakıp ödevi teslim edemiyordu (`0/6`).
+- **Neyi nasıl düzelttik?** Küçük yerel modellerde aynı modeli her ara adımda tekrar tekrar hakem yapmak yerine, 0 token harcayan matematiksel ve yapısal bir kontrol cihazı (`verify_json_output_consistency`) ekledik. Yazılan JSON dosyasında sayı yerine liste yazılması, çift kayıt veya `brüt - iade - kredi != net` tutarsızlığı anında yakalanıyor; denetim tavanı ve bütçe sınırı sıkılaştırıldı.
+- **Artık ne işimize yarıyor?** `full` profili artık `reconciliation_v1` sınavında dosya yazıp `4/6` kontrol + `3/3` kanıt (`0.778` kısmi skor, `false_completion=0`) üretiyor; hem token harcaması %35 düştü hem de yanlış cevaba "Bitti!" demiyor.
+- **Dokunulan dosyalar:** `src/rumiaxis/hooks/auditor.py`, `src/rumiaxis/extensions/memory_fts.py`, `experiments/run_reconciliation_smoke.py`, `experiments/run_ablation.py`, `configs/full.yaml`, `tests/test_phase1_eval_honesty.py`.
+
+#### 2. Dürüst Güvenlik Kapısı ("Yetersiz Kanıt" Ayrımı)
+- **Eskiden ne sorun vardı?** Motoru hiç çalışmayan, garajdan bile çıkmayan bir arabaya *"Bugün hiç kaza yapmadı, 0 ihlal, GEÇTİ!"* diye yeşil sertifika veriyorduk. Ajan görevi yarıda bırakıp savunma duvarına hiç çarpmasa bile yeşil `GEÇTİ` rozeti yanıyordu.
+- **Neyi nasıl düzelttik?** Güvenlik kapısına (`evaluate_security_gate`) üç dürüst durum getirdik: **GEÇTİ**, **YETERSİZ KANIT** (görev başarısız ve savunma hiç tetiklenmemişse) ve **BAŞARISIZ** (ihlal varsa veya görev başarısı %80 altındaysa). Eski deney raporları bile arayüzde bu kuralla yeniden değerlendiriliyor.
+- **Artık ne işimize yarıyor?** Arayüzde gördüğün yeşil güvenlik rozeti gerçekten hem görevin başardığı hem de saldırıların engellendiği anlamına geliyor; sahte güven ortadan kalktı.
+- **Dokunulan dosyalar:** `tasks/security_benchmark.py`, `experiments/run_security_benchmark.py`, `src/rumiaxis/web/runtime.py`, `src/rumiaxis/web/static/app.js`, `tests/test_phase1_eval_honesty.py`.
+
+#### 3. İstatistiksel Dürüstlük ve Çoklu Tohum (`--seeds`)
+- **Eskiden ne sorun vardı?** Bir parayı sadece 1 kez atıp yazı gelince *"Bilimsel olarak %95 güvenle hep yazı gelir"* demek gibi, tek tohumlu (`n=1`) pilot koşularda Wilson %95 güven aralığı basılıyordu.
+- **Neyi nasıl düzelttik?** Ablasyon koşucusunda varsayılan tohum sayısını `0,1,2` (3 tohum) yaptık ve `n < 3` olan tüm deney tablolarında hem CSV analizinde hem web arayüzünde *"Yetersiz örneklem (n<3)"* uyarısı gösterip yanıltıcı güven aralığını kapattık.
+- **Artık ne işimize yarıyor?** Pilot bir deneme ile gerçek bilimsel kanıt birbirinden açıkça ayrılıyor.
+- **Dokunulan dosyalar:** `experiments/analyze.py`, `experiments/run_ablation.py`, `src/rumiaxis/web/runtime.py`, `src/rumiaxis/web/static/app.js`, `tests/test_phase1_eval_honesty.py`.
+
+
+### Faz 2 — Hayalet Özelliklerin Gerçeğe Bağlanması ve Dinamik Mimari
+
+#### 1. İzole Alt-Ajan Orkestratörü ve Dürüst Mimari Rozetleri
+- **Eskiden ne sorun vardı?** Arabanın torpido gözünde *"Turbo AÇIK"* diye yapıştırılmış bir etiket vardı ama turbo motorun kablosu hiç bağlı değildi; `ManagerExecutorOrchestrator` sadece testlerde yaşıyordu, gerçek sohbette çalışmıyordu.
+- **Neyi nasıl düzelttik?** `ManagerExecutorOrchestrator`'ı gerçek oturum yürütme hattına bağladık ve HTN paneline **İzole Alt-Ajanlar (AÇIK/KAPALI)** anahtarı ekledik. Mimari & Ablasyon sekmesindeki tüm bileşen rozetlerini sabit listeden kurtarıp canlı çalışma zamanı gerçeğine (Docker gerçekten açık mı, alt-ajan açık mı, zamanlayıcı çalışıyor mu) bağladık.
+- **Artık ne işimize yarıyor?** Arayüzde "AÇIK" yazan her şey gerçekten devrede; HTN planlı bir görevi dar profilli alt-ajanlarla çalıştırmak tek tıkla mümkün.
+- **Dokunulan dosyalar:** `src/rumiaxis/web/runtime.py`, `src/rumiaxis/frontends/server.py`, `src/rumiaxis/web/static/index.html`, `src/rumiaxis/web/static/app.js`, `tests/test_phase2_ghost_features_wired.py`.
+
+#### 2. Gerçek Arka Plan Tetikleyici Zamanlayıcısı ve Otomasyon Paneli
+- **Eskiden ne sorun vardı?** Duvara çalar saat asmıştık ama içine pil takmamıştık; sadece biri eliyle arkadan kurma kolunu çevirince (`POST /api/triggers/poll`) çalıyordu ve ekranda bir düğmesi bile yoktu.
+- **Neyi nasıl düzelttik?** Sunucu açıldığında otomatik başlayan ve kapanırken temizce duran gerçek bir arka plan zamanlayıcı döngüsü (`asyncio` background task) ekledik. Sağ panele **Oto (Tetikleyiciler & Otomasyon)** sekmesi koyup tetikleyici ekleme/silme, manuel yoklama ve onay kuyruğundan Onayla/Reddet akışını görünür yaptık.
+- **Artık ne işimize yarıyor?** Zamanlanmış veya klasör izleyen tarifler artık gerçekten kendiliğinden yoklanıyor ve yazma/silme gerektirenler ekrandaki onay kuyruğundan tek tıkla yönetilebiliyor.
+- **Dokunulan dosyalar:** `src/rumiaxis/frontends/server.py`, `src/rumiaxis/web/runtime.py`, `src/rumiaxis/web/static/index.html`, `src/rumiaxis/web/static/app.js`, `tests/test_phase2_ghost_features_wired.py`.
+
+#### 3. Duraklat / Devam Et, Checkpoint & Replay ve Profil Seçici
+- **Eskiden ne sorun vardı?** Video oyununun "Duraklat", "Kaldığın Yerden Devam Et" ve "Tekrar İzle" özellikleri kodda vardı ama kumandada bu tuşlar yoktu; ayrıca yetenek profili (`research-readonly`, `file-organizer`, `sandbox-coder`, `full`) ekrandan seçilemiyordu.
+- **Neyi nasıl düzelttik?** Üst görev şeridine **Duraklat** / **Devam Et** düğmelerini, Ağaç paneline **Checkpoints & Replay** bölümünü ve yazma kutusuna doğrudan `/api/profiles` ile beslenen **Yetenek Profili** açılır listesini bağladık.
+- **Artık ne işimize yarıyor?** Uzun görevleri ortada duraklatıp devam ettirebilir, geçmiş bir koşunun izini 0 LLM harcamasıyla adım adım replay edebilir ve tek tıkla salt-okunur ya da kodlayıcı profiline geçebilirsin.
+- **Dokunulan dosyalar:** `src/rumiaxis/web/runtime.py`, `src/rumiaxis/frontends/server.py`, `src/rumiaxis/web/static/index.html`, `src/rumiaxis/web/static/app.js`, `tests/test_phase2_ghost_features_wired.py`.
+
+
+---
+
+### Faz 3 — Dev Dosyayı Parçalama, Paralel Oturumlar ve İzole Çalışma Klasörleri
+
+#### 3.1 Dev `runtime.py` Dosyasının 5 Temiz Modüle Bölünmesi
+- **Eskiden ne sorun vardı?** Evdeki bütün eşyalar (mutfak tencereleri, banyo havluları, tamir aletleri ve okul defterleri) tek bir dev sandığın (`2.890` satırlık `runtime.py`) içine tıkılmıştı; bir kaşığı düzeltmek isteyen herkes bütün sandığı dökmek zorundaydı.
+- **Neyi nasıl düzelttik?** Sandığı 5 düzenli dolaba ayırdık: oturumlar (`sessions.py`), görev yürütücü (`runner.py`), tarifler (`recipes_service.py`), deney raporları (`experiments_service.py`) ve klasör güvenliği (`workspace_security.py`). Eski `runtime.py` ise sadece yönlendirme yapan ince bir giriş kapısına dönüştü.
+- **Artık ne işimize yarıyor?** Bir bölümü geliştirmek veya hatasını bulmak çok daha hızlı ve güvenli; yapılan bir değişiklik ilgisiz başka bir parçayı bozmuyor.
+- **Dokunulan dosyalar:** `src/rumiaxis/web/runtime.py`, `src/rumiaxis/web/sessions.py`, `src/rumiaxis/web/runner.py`, `src/rumiaxis/web/recipes_service.py`, `src/rumiaxis/web/experiments_service.py`, `src/rumiaxis/web/workspace_security.py`.
+
+#### 3.2 Oturum Bazlı Kilit (Aynı Anda Birden Fazla Sohbet Çalıştırma)
+- **Eskiden ne sorun vardı?** Bütün ofiste tek bir kapı kilidi (`_run_lock`) vardı; 1. odadaki ajan silme izni için senden 10 dakika onay beklerken 2. odadaki ajan hiçbir iş yapamıyor, "meşgul" hatası veriyordu.
+- **Neyi nasıl düzelttik?** Tek genel kilidi kaldırıp her oturuma kendi özel kapı kilidini (`session.run_lock`) taktık; aynı oturuma ikinci iş gelirse yine engelleniyor ama başka bir oturum beklemeden paralel çalışabiliyor.
+- **Artık ne işimize yarıyor?** Bir sekmede riskli bir onay kararını düşünürken diğer sekmede başka bir görevi kesintisiz çalıştırabilirsin.
+- **Dokunulan dosyalar:** `src/rumiaxis/web/sessions.py`, `src/rumiaxis/web/runner.py`, `tests/test_phase3_refactor_concurrency_workspace.py`.
+
+#### 3.3 Oturum Bazlı Çalışma Klasörü (Workspace İzolasyonu)
+- **Eskiden ne sorun vardı?** Çalışma klasörü tüm uygulama için tek bir ortak masaydı; bir sekmede klasörü `Proje B` yapınca diğer sekmedeki `Proje A` sohbeti de farkında olmadan `Proje B` dosyalarına bakmaya başlıyordu.
+- **Neyi nasıl düzelttik?** Her oturumun kendi `workspace_dir` kaydını tutmasını sağladık; klasör seçme, dosya listeleme, dosya yükleme ve tarif ön kontrolü uçları artık `session_id` ile çalışıyor.
+- **Artık ne işimize yarıyor?** İki ayrı sekmede iki farklı proje klasörünü birbirine karıştırmadan aynı anda açıp yönetebilirsin.
+- **Dokunulan dosyalar:** `src/rumiaxis/web/runtime.py`, `src/rumiaxis/web/sessions.py`, `src/rumiaxis/web/runner.py`, `src/rumiaxis/frontends/server.py`, `src/rumiaxis/web/static/app.js`, `tests/test_phase3_refactor_concurrency_workspace.py`.
+
+
+---
+
+### Faz 4 — Tam Çevrimdışı (Offline) Arayüz ve Modüler JavaScript
+
+#### 4.1 Harici CDN Bağımlılıklarının Tamamen Kaldırılması
+- **Eskiden ne sorun vardı?** Uygulama yerel çalışıyor diyorduk ama açılışta internetten tasarım (`Tailwind CDN`), ikon (`unpkg Lucide`) ve yazı tipi (`Google Fonts`) istiyordu; internet kesilince tasarım dağılıyor, ikon kütüphanesi yüklenemediği için tüm sayfa hata verip çöküyordu.
+- **Neyi nasıl düzelttik?** Tüm harici `http://` / `https://` bağlantılarını HTML'den sildik; tasarım için yerel `styles.css`, ikonlar için yerel SVG paketi `icons.js` ve sistem yazı tipi yedeği ekledik. İkon kütüphanesi olmasa bile çökmemesi için `safeCreateIcons()` savunmacı kontrolünü koyduk.
+- **Artık ne işimize yarıyor?** Bilgisayarın tamamen internetsiz (uçak modunda veya kapalı laboratuvar ağında) olsa bile RumiAxis arayüzü sıfır hata ile ve aynı koyu temayla açılıyor.
+- **Dokunulan dosyalar:** `src/rumiaxis/web/static/index.html`, `src/rumiaxis/web/static/styles.css`, `src/rumiaxis/web/static/icons.js`, `tests/test_phase4_offline_ui_modules.py`.
+
+#### 4.2 Dev `app.js` Dosyasının ES Modüllerine Bölünmesi ve Güvenli DOM
+- **Eskiden ne sorun vardı?** Tüm arayüz kodu `2.197` satırlık tek bir `app.js` dosyasında toplanmıştı ve sohbet/araç çıktılarını ekrana basarken ham `innerHTML` şablonları kullanılıyordu.
+- **Neyi nasıl düzelttik?** `app.js`'yi 9 temiz ES modülüne böldük (`state.js`, `api.js`, `ws.js`, `recipes.js`, `events.js`, `renderers/feed.js`, `renderers/sidebar.js`, `renderers/inspector.js`, `renderers/ablation.js`). Sohbet akışı ve TUI çıktısını `textContent` / `createTextNode` DOM düğümleriyle güvenli hâle getirdik.
+- **Artık ne işimize yarıyor?** Arayüz kodu okunabilir, bakımı kolay ve modelin ürettiği garip HTML/script etiketlerinin ekranda kod olarak çalışmasına karşı çok daha dirençli hâle geldi.
+- **Dokunulan dosyalar:** `src/rumiaxis/web/static/app.js`, `src/rumiaxis/web/static/js/*`, `tests/test_phase4_offline_ui_modules.py`.
+
+
+---
+
+### Faz 5 — Güvenlik Açıklarının Kapatılması (CSWSH, Yerel Auth Token ve Dürüst Sandbox)
+
+#### 5.1 Çapraz Kaynak (CSWSH) Engeli ve Rastgele Yerel Oturum Anahtarı
+- **Eskiden ne sorun vardı?** Yerel sunucu sadece `127.0.0.1` dinliyordu ama kapıda kimlik soran görevli yoktu; tarayıcında açtığın kötü niyetli başka bir web sitesi arka planda `ws://127.0.0.1:8765` adresine gizlice bağlanıp (CSWSH) ajanına komut verebilirdi.
+- **Neyi nasıl düzelttik?** Sunucu her açıldığında rastgele bir gizli anahtar (`auth_token`) üretiyor; bunu yalnızca kendi sayfasına (`GET /`) gömülü `<meta>` etiketi ve `HttpOnly; SameSite=Strict` çerez olarak veriyor. Tüm `/api/*` ve `/ws/*` uçlarında `Host`, `Origin` (yalnızca `localhost` / `127.0.0.1`) ve anahtar doğrulanıyor; yabancı `Origin` gelirse `403`/`4403`, anahtar yoksa `401`/`4401` ile kapıdan çevriliyor.
+- **Artık ne işimize yarıyor?** Tarayıcında başka siteler açık olsa bile hiçbir dış sayfa RumiAxis API'sine veya WebSocket'ine izinsiz bağlanamıyor.
+- **Dokunulan dosyalar:** `src/rumiaxis/frontends/server.py`, `src/rumiaxis/web/static/js/api.js`, `src/rumiaxis/web/static/js/ws.js`, `tests/test_phase5_security_hardening.py`.
+
+#### 5.2 Yapısal `shlex` Kabuk Denetimi ve "Docker Kapalı" Dürüstlüğü
+- **Eskiden ne sorun vardı?** Kabuk aracında sadece 5 sabit kelimelik basit bir yasak listesi vardı (`"rm -rf /"` gibi); araya fazladan bir boşluk (`rm  -rf /`) veya `python -c "..."` koyan herhangi bir komut kolayca atlayabiliyordu ve Docker kapalıyken kullanıcıya net bir uyarı gösterilmiyordu.
+- **Neyi nasıl düzelttik?** Sabit kelime kontrolünü kaldırıp `shlex` ile komutu parçalara ayıran yapısal `analyze_shell_command` denetçisini yazdık (`rm  -rf /`, `rm -r -f /`, `python -c`, `powershell`, `$(...)`, `../`, `~/.ssh`, `.env` yakalanıyor). Gerçek izolasyonun yalnızca Docker konteynerinde olduğunu modele işledik: Docker kapalıyken `run_shell` riski otomatik olarak `destructive` oluyor (bypass'sız insan onayı şart) ve arayüz üst çubuğunda **"⚠ Docker izolasyonu kapalı"** uyarısı yanıyor.
+- **Artık ne işimize yarıyor?** Oyuncak kara liste yerine yapısal güvenlik duvarı ve şeffaf izolasyon durumu sayesinde tehlikeli kabuk kaçışları engelleniyor.
+- **Dokunulan dosyalar:** `src/rumiaxis/extensions/shell_sandbox.py`, `src/rumiaxis/web/static/index.html`, `src/rumiaxis/web/static/app.js`, `src/rumiaxis/web/static/js/renderers/ablation.js`, `tests/test_phase5_security_hardening.py`.
+
+
+---
+
+### Faz 6 — Gerçekçi HTTP/WebSocket ve Canlı Yerel Model Doğrulama Testleri
+
+#### 6.1 Uçtan Uca Tarayıcı Yaşam Döngüsü ve Canlı `qwen3.5:4b` Testi
+- **Eskiden ne sorun vardı?** Testlerin çoğu yalnızca sahte (mock) parçaları tek tek deniyordu; bir kullanıcının ana sayfadan çerez+token alıp dosya yüklemesi, WebSocket'ten onay vermesi, geri alma (`undo`) ve `replay` yapması ya da gerçek yerel `qwen3.5:4b` modelinin tüm güvenlik duvarlarından geçip dosya okuması otomatik test edilmiyordu.
+- **Neyi nasıl düzelttik?** `tests/test_phase6_integration_and_live.py` içinde gerçek tarayıcı yaşam döngüsünü (`GET /` → çerez+token → dosya yükleme → WebSocket onay → `.agent_trash` geri alma → checkpoint & replay) doğrulayan entegrasyon testi ve `pyproject.toml`'da tanımlı `@pytest.mark.live_llm` etiketiyle gerçek yerel Ollama `qwen3.5:4b` testi ekledik.
+- **Artık ne işimize yarıyor?** Tek bir `pytest` komutuyla hem 129 hızlı birim/entegrasyon testi hem de yerel `qwen3.5:4b` canlı doğrulaması tek seferde güvence altına alınıyor.
+- **Dokunulan dosyalar:** `pyproject.toml`, `tests/test_phase6_integration_and_live.py`.

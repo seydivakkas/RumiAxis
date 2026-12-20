@@ -98,7 +98,6 @@ class MemoryExtension:
 
     def prompt_fragment(self) -> str:
         return (
-            "Önce set_plan ile kısa bir plan oluştur, her alt görevi bitirince "
-            "complete_subtask çağır. Önceki deneyim gerekirse recall, kalıcı "
-            "değerli bilgileri kaydetmek için remember kullan."
+            "Çok adımlı karmaşık görevlerde gerekirse set_plan/complete_subtask kullan; "
+            "tek veya kısa dosya görevlerinde gereksiz plan adımlarıyla zaman kaybetmeden doğrudan sonucu üret."
         )

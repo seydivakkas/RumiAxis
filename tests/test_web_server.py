@@ -208,7 +208,7 @@ def test_ws_bridge_escalate_continue_and_abort():
 def test_server_sessions_recipes_extensions_and_toggle(tmp_path: Path):
     cfg = _make_config(tmp_path)
     app = create_app(cfg, llm_factory=lambda _m: MockLLM([]))
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         r_rec = client.get("/api/recipes")
         assert r_rec.status_code == 200
         assert any(r["id"] == "r_test" for r in r_rec.json()["recipes"])
@@ -241,7 +241,7 @@ def test_server_checkout_and_memory_tiers(tmp_path: Path):
         ]
     )
     app = create_app(cfg, llm_factory=lambda _m: fake)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         sid = client.post("/api/sessions", json={"model": "qwen3.5:4b", "perm": "smart"}).json()["session"]["id"]
         client.post(f"/api/sessions/{sid}/messages", json={"text": "a.txt yaz"})
         snap = _poll_until(client, sid, lambda s: s["session"]["status"] == "tamam" and not s["session"]["running"])
@@ -282,7 +282,7 @@ def test_server_websocket_commands_and_approval(tmp_path: Path):
         ]
     )
     app = create_app(cfg, llm_factory=lambda _m: fake)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         sid = client.post("/api/sessions", json={"model": "qwen3.5:4b", "perm": "smart"}).json()["session"]["id"]
         client.post(f"/api/sessions/{sid}/extensions/shell_sandbox/toggle")
 

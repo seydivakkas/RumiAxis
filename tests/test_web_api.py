@@ -92,7 +92,7 @@ def test_web_message_write_file_flow(tmp_path: Path):
         ]
     )
     app = create_app(cfg, llm_factory=lambda _m: fake)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         sess = client.post("/api/sessions", json={"model": "qwen3.5:4b", "perm": "smart"}).json()
         sid = sess["session"]["id"]
 
@@ -121,7 +121,7 @@ def test_web_approval_deny_flow(tmp_path: Path):
         ]
     )
     app = create_app(cfg, llm_factory=lambda _m: fake)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         sess = client.post("/api/sessions", json={"model": "qwen3.5:4b", "perm": "smart"}).json()
         sid = sess["session"]["id"]
 
@@ -153,7 +153,7 @@ def test_web_approval_deny_flow(tmp_path: Path):
 def test_web_tui_commands(tmp_path: Path):
     cfg = _make_config(tmp_path)
     app = create_app(cfg, llm_factory=lambda _m: FakeLLM([]))
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         sess = client.post("/api/sessions", json={"model": "qwen3.5:4b", "perm": "smart"}).json()
         sid = sess["session"]["id"]
         base_len = len(sess["tui"])
@@ -176,7 +176,7 @@ def test_web_htn_toggle(tmp_path: Path):
         ]
     )
     app = create_app(cfg, llm_factory=lambda _m: fake)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         sess = client.post("/api/sessions", json={"model": "qwen3.5:4b", "perm": "smart"}).json()
         sid = sess["session"]["id"]
 
@@ -197,7 +197,7 @@ def test_web_htn_toggle(tmp_path: Path):
 def test_web_file_upload_and_listing(tmp_path: Path):
     cfg = _make_config(tmp_path)
     app = create_app(cfg, llm_factory=lambda _m: FakeLLM([]))
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         r = client.post(
             "/api/files/upload",
             files=[("files", ("sample.csv", b"col1,col2\n1,2\n", "text/csv"))],
@@ -212,7 +212,7 @@ def test_web_file_upload_and_listing(tmp_path: Path):
 def test_web_dynamic_ablation_condition(tmp_path: Path):
     cfg = _make_config(tmp_path)
     app = create_app(cfg, llm_factory=lambda _m: FakeLLM([]))
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         sess = client.post("/api/sessions", json={"model": "qwen3.5:4b", "perm": "smart"}).json()
         sid = sess["session"]["id"]
         assert sess["ablation"]["condition"] == "full"

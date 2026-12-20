@@ -234,7 +234,7 @@ def test_web_api_undo_endpoint_and_live_panel_approval_card(tmp_path: Path):
     cfg_path = tmp_path / "cfg.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     app = create_app(config_path=cfg_path, llm_factory=lambda _m: _SeqLLM([]))
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token})
 
     sess = client.post("/api/sessions", json={"title": "Undo testi"}).json()
     sid = sess["session"]["id"]

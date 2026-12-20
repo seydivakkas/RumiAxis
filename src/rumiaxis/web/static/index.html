@@ -5,56 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RumiAxis — Reliable Unified Modular Intelligence</title>
   <link rel="icon" type="image/svg+xml" href="/static/rumiaxis-logo.svg" />
-  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
-  <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
-    body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      background-color: #090D16;
-      color: #E2E8F0;
-    }
-    .font-mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
-    .panel-glass {
-      background: linear-gradient(180deg, rgba(17, 24, 39, 0.96) 0%, rgba(11, 15, 25, 0.98) 100%);
-      border: 1px solid rgba(51, 65, 85, 0.6);
-    }
-    .term-panel {
-      background: #06090F;
-      border: 1px solid #1E293B;
-    }
-    .tab-active {
-      background: rgba(34, 211, 238, 0.14);
-      color: #67E8F9;
-      border-color: rgba(34, 211, 238, 0.45);
-    }
-    .nav-item-active {
-      background: rgba(34, 211, 238, 0.12);
-      color: #E2E8F0;
-      border-color: rgba(34, 211, 238, 0.35);
-    }
-    .node-active {
-      border-color: rgba(34, 211, 238, 0.7);
-      background: rgba(34, 211, 238, 0.1);
-    }
-    .panel-resizer {
-      width: 5px;
-      cursor: col-resize;
-      background: transparent;
-      transition: background-color 0.15s ease;
-      touch-action: none;
-      user-select: none;
-      position: relative;
-      z-index: 20;
-    }
-    .panel-resizer:hover,
-    .panel-resizer.dragging {
-      background: rgba(34, 211, 238, 0.35);
-    }
-  </style>
+  <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body class="h-screen flex flex-col overflow-hidden">
 
@@ -120,6 +71,9 @@
               <div id="workspace-picker-msg" class="text-[10px] font-mono text-rose-300 hidden"></div>
             </div>
           </div>
+        </div>
+        <div id="docker-off-pill" class="hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl border border-amber-500/40 bg-amber-500/10 text-[10px] font-mono text-amber-300" title="Docker çalışmıyor: kabuk komutları konteyner izolasyonu olmadan yalnızca insan onayıyla yürütülebilir">
+          ⚠ Docker izolasyonu kapalı
         </div>
         <div id="ws-status-pill" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-[11px] font-medium text-emerald-300">
           <span id="ws-status-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
@@ -211,6 +165,14 @@
             <span class="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden inline-block">
               <span id="htn-strip-bar" class="block h-full bg-emerald-400 transition-all duration-300" style="width: 0%"></span>
             </span>
+          </button>
+          <button id="btn-pause-run" type="button" title="Çalışan görevi güvenli kontrol noktasında duraklat" class="hidden text-[11px] px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 transition flex items-center gap-1">
+            <i data-lucide="pause" class="w-3 h-3"></i>
+            Duraklat
+          </button>
+          <button id="btn-resume-run" type="button" title="Son kontrol noktasından devam ettir" class="hidden text-[11px] px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 transition flex items-center gap-1">
+            <i data-lucide="play" class="w-3 h-3"></i>
+            Devam Et
           </button>
           <button id="btn-save-recipe-open" type="button" title="Bu oturumu tarif olarak kaydet" class="text-[11px] px-2.5 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 transition flex items-center gap-1">
             <i data-lucide="bookmark-plus" class="w-3 h-3"></i>
@@ -326,6 +288,12 @@
                   <option value="auto">Otonom</option>
                   <option value="chat">Salt Sohbet</option>
                 </select>
+                <select id="profile-select" aria-label="Yetenek profili" title="Aktif oturum yetenek profili" class="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] font-mono text-indigo-300 focus:outline-none focus:border-indigo-500/50">
+                  <option value="full">full</option>
+                  <option value="research-readonly">research-readonly</option>
+                  <option value="file-organizer">file-organizer</option>
+                  <option value="sandbox-coder">sandbox-coder</option>
+                </select>
               </div>
               <!-- Send Button -->
               <div class="flex items-center gap-1.5">
@@ -348,20 +316,28 @@
     <!-- Right Collapsible Inspector Drawer -->
     <aside id="right-inspector" class="w-80 shrink-0 bg-[#0B101B] border-l border-slate-800/80 flex flex-col min-h-0">
       <!-- Inspector Tabs -->
-      <div class="shrink-0 p-2 border-b border-slate-800/80 grid grid-cols-5 gap-1 bg-slate-950/40 text-[10px]">
+      <div class="shrink-0 p-2 border-b border-slate-800/80 grid grid-cols-6 gap-1 bg-slate-950/40 text-[10px]">
         <button type="button" data-insp="htn" class="insp-tab tab-active py-1.5 rounded-lg font-semibold border border-transparent">HTN</button>
         <button type="button" data-insp="tree" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Ağaç</button>
         <button type="button" data-insp="mem" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Bellek</button>
         <button type="button" data-insp="ext" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Eklenti</button>
         <button type="button" data-insp="live" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Canlı</button>
+        <button type="button" data-insp="auto" class="insp-tab py-1.5 rounded-lg font-semibold text-slate-400 border border-transparent">Oto</button>
       </div>
 
       <div class="flex-1 overflow-y-auto p-3 space-y-3">
         <!-- HTN Panel -->
         <div id="insp-panel-htn" class="space-y-3">
-          <div class="flex items-center justify-between">
+          <div class="flex items-center justify-between gap-2">
             <h2 class="text-xs font-semibold text-slate-200">HTN Görev Ağacı</h2>
             <span id="htn-progress-label" class="text-[11px] font-mono text-emerald-400">0/0 tamam</span>
+          </div>
+          <div class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-900/70 border border-slate-800/80">
+            <div class="min-w-0">
+              <div class="text-[11px] font-semibold text-slate-200">İzole Alt-Ajanlar</div>
+              <div class="text-[10px] text-slate-400">HTN adımlarını dar profillerle yürüt</div>
+            </div>
+            <button id="btn-toggle-subagents" type="button" class="shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-mono font-semibold bg-slate-800 text-slate-400 border border-slate-700 hover:text-slate-200 transition">KAPALI</button>
           </div>
           <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
             <div id="htn-progress-bar" class="h-full bg-emerald-400 transition-all duration-300" style="width: 0%"></div>
@@ -370,7 +346,7 @@
           <p class="text-[11px] text-slate-500">Bir alt göreve tıklayarak durumunu değiştirebilirsiniz.</p>
         </div>
 
-        <!-- SessionTree Panel -->
+        <!-- SessionTree & Checkpoint/Replay Panel -->
         <div id="insp-panel-tree" class="hidden space-y-3">
           <div class="flex items-center justify-between">
             <h2 class="text-xs font-semibold text-slate-200">SessionTree Dalları</h2>
@@ -378,6 +354,14 @@
           </div>
           <div id="session-tree-list" class="flex flex-col gap-1.5 text-xs"></div>
           <div id="node-inspector" class="rounded-xl bg-slate-950/90 border border-slate-800 p-2.5 text-[11px] font-mono text-slate-300"></div>
+          <div id="checkpoints-replay-box" class="rounded-xl bg-slate-950/80 border border-slate-800 p-2.5 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-semibold text-cyan-300">Checkpoints &amp; Replay</span>
+              <button id="btn-load-replay" type="button" class="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/35">Replay Yükle</button>
+            </div>
+            <div id="checkpoints-list" class="flex flex-wrap gap-1 text-[10px] font-mono text-slate-400">Henüz kayıt noktası yok.</div>
+            <div id="replay-output" class="hidden max-h-48 overflow-y-auto rounded-lg bg-slate-900/90 border border-slate-800 p-2 text-[10px] font-mono text-slate-300 space-y-1"></div>
+          </div>
         </div>
 
         <!-- 3-Tier Memory Panel -->
@@ -407,6 +391,43 @@
 
         <!-- Live Run & Telemetry Panel -->
         <div id="insp-panel-live" class="hidden space-y-3"></div>
+
+        <!-- Automation & Triggers Panel -->
+        <div id="insp-panel-auto" class="hidden space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-xs font-semibold text-slate-200">Tetikleyiciler &amp; Otomasyon</h2>
+            <button id="btn-poll-triggers" type="button" class="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/35">Şimdi Yokla</button>
+          </div>
+          <div id="trigger-scheduler-status" class="text-[10px] font-mono px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-400">Zamanlayıcı durumu yükleniyor...</div>
+          <form id="trigger-create-form" class="rounded-xl bg-slate-950/80 border border-slate-800 p-2.5 space-y-2 text-[11px]">
+            <div class="font-semibold text-indigo-300">Yeni Tetikleyici Ekle</div>
+            <input id="trig-name" type="text" placeholder="Ad (örn. Günlük Özet)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100" />
+            <div class="grid grid-cols-2 gap-1.5">
+              <select id="trig-kind" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-200">
+                <option value="schedule">Zamanlı (schedule)</option>
+                <option value="folder">Klasör (folder)</option>
+              </select>
+              <select id="trig-recipe" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono text-cyan-200"></select>
+            </div>
+            <div id="trig-schedule-fields" class="flex items-center gap-1.5">
+              <span class="text-[10px] text-slate-400">Aralık (sn):</span>
+              <input id="trig-interval" type="number" min="10" value="3600" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-100" />
+            </div>
+            <div id="trig-folder-fields" class="hidden space-y-1.5">
+              <input id="trig-watch-dir" type="text" placeholder="İzlenecek klasör (örn. . veya demo_recon)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-100" />
+              <input id="trig-glob" type="text" value="*.csv" placeholder="Glob (örn. *.csv)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-100" />
+            </div>
+            <button type="submit" class="w-full py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-slate-950 text-xs font-semibold transition">Tetikleyici Oluştur</button>
+          </form>
+          <div class="space-y-1.5">
+            <div class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Kayıtlı Tetikleyiciler</div>
+            <div id="triggers-list" class="space-y-1.5 text-[11px]"></div>
+          </div>
+          <div class="space-y-1.5">
+            <div class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Onay Kuyruğu</div>
+            <div id="triggers-queue-list" class="space-y-1.5 text-[11px]"></div>
+          </div>
+        </div>
       </div>
     </aside>
   </section>
@@ -504,7 +525,8 @@
     </div>
   </section>
 
+  <script src="/static/icons.js"></script>
   <script src="/static/live-run-panel.js"></script>
-  <script src="/static/app.js"></script>
+  <script type="module" src="/static/app.js"></script>
 </body>
 </html>

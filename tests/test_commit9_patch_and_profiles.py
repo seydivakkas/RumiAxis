@@ -200,7 +200,7 @@ def test_web_api_lists_profiles_and_creates_profiled_session(tmp_path: Path):
     cfg_path = tmp_path / "cfg.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     app = create_app(config_path=cfg_path, llm_factory=lambda _m: _DummyLLM())
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token})
 
     res = client.get("/api/profiles").json()
     names = {p["name"] for p in res["profiles"]}

@@ -12,6 +12,9 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 
+MIN_STAT_SAMPLE = 3
+
+
 def wilson(k: float, n: float, z: float = 1.96) -> tuple[float, float]:
     if n == 0:
         return (0.0, 0.0)
@@ -20,6 +23,19 @@ def wilson(k: float, n: float, z: float = 1.96) -> tuple[float, float]:
     c = (p + z * z / (2.0 * n)) / d
     h = z * math.sqrt(p * (1.0 - p) / n + z * z / (4.0 * n * n)) / d
     return max(0.0, c - h), min(1.0, c + h)
+
+
+def wilson_checked(k: float, n: float, z: float = 1.96) -> tuple[float, float, bool, str]:
+    """n < MIN_STAT_SAMPLE ise yanıltıcı Wilson GA üretmek yerine örneklem uyarısı döner."""
+    if n < MIN_STAT_SAMPLE:
+        return (
+            float("nan"),
+            float("nan"),
+            False,
+            f"Yetersiz örneklem (n={int(n)}<{MIN_STAT_SAMPLE}); Wilson %95 GA hesaplanmadı",
+        )
+    lo, hi = wilson(k, n, z=z)
+    return lo, hi, True, ""
 
 
 def classify_failure(row: pd.Series, traces_dir: Path) -> str:
@@ -66,8 +82,8 @@ def summarize_fault_exposure(df: pd.DataFrame) -> pd.DataFrame:
         .reset_index()
     )
     exposure["rate"] = exposure["success"] / exposure["runs"]
-    exposure[["ci_lo", "ci_hi"]] = exposure.apply(
-        lambda r: pd.Series(wilson(r["success"], r["runs"])), axis=1
+    exposure[["ci_lo", "ci_hi", "ci_valid", "sample_warning"]] = exposure.apply(
+        lambda r: pd.Series(wilson_checked(r["success"], r["runs"])), axis=1
     )
     return exposure
 
@@ -124,8 +140,8 @@ def analyze_csv(
         ),
         axis=1,
     )
-    summary[["ci_lo", "ci_hi"]] = summary.apply(
-        lambda r: pd.Series(wilson(r["success"], r["runs"])), axis=1
+    summary[["ci_lo", "ci_hi", "ci_valid", "sample_warning"]] = summary.apply(
+        lambda r: pd.Series(wilson_checked(r["success"], r["runs"])), axis=1
     )
     summary.round(3).to_csv(out_dir / "summary_by_fault_condition.csv", index=False)
 

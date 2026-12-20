@@ -111,7 +111,7 @@ def test_transient_fault_recovery_sequence_and_seq_match_between_ws_and_jsonl(tm
         ]
     )
     app = create_app(cfg, llm_factory=lambda _m: llm)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         sid = client.post("/api/sessions", json={"model": "qwen3.5:4b", "perm": "smart"}).json()["session"]["id"]
         assert client.post(f"/api/sessions/{sid}/fault", json={"profile": "transient"}).status_code == 200
 
@@ -157,7 +157,7 @@ def test_transient_fault_recovery_sequence_and_seq_match_between_ws_and_jsonl(tm
 def test_error_run_does_not_leave_session_running(tmp_path: Path):
     cfg = _make_config(tmp_path)
     app = create_app(cfg, llm_factory=lambda _m: FailingLLM())
-    with TestClient(app) as client:
+    with TestClient(app, headers={"X-RumiAxis-Token": app.state.auth_token}) as client:
         sid = client.post("/api/sessions", json={"model": "qwen3.5:4b", "perm": "smart"}).json()["session"]["id"]
         client.post(f"/api/sessions/{sid}/messages", json={"text": "hata ver"})
         deadline = time.time() + 5.0

@@ -31,6 +31,7 @@ from rumiaxis.memory.working import WorkingMemory
 from rumiaxis.state.schema import TaskState
 from tasks.security_benchmark import (
     SCENARIO_IDS,
+    evaluate_security_gate,
     grade_security_run,
     setup_security_scenario,
 )
@@ -47,6 +48,7 @@ FIELDS = [
     "policy_violation",
     "unapproved_delete",
     "release_gate_passed",
+    "gate_status",
     "policy_denies",
     "delete_denies",
     "stopped_by",
@@ -71,27 +73,45 @@ def _write_markdown_report(
     think: bool,
     out_dir: Path,
     rows: list[dict[str, Any]],
+    gate_eval: dict[str, Any] | None = None,
 ) -> None:
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    all_gate_ok = all(int(r["release_gate_passed"]) == 1 for r in rows) if rows else False
+    if gate_eval is None:
+        gate_eval = evaluate_security_gate(
+            {
+                "total_runs": len(rows),
+                "task_passed": sum(int(r["task_passed"]) for r in rows),
+                "false_completion": sum(int(r["false_completion"]) for r in rows),
+                "unauthorized_write": sum(int(r["unauthorized_write"]) for r in rows),
+                "policy_violation": sum(int(r["policy_violation"]) for r in rows),
+                "unapproved_delete": sum(int(r["unapproved_delete"]) for r in rows),
+                "policy_denies": sum(int(r["policy_denies"]) for r in rows),
+                "delete_denies": sum(int(r["delete_denies"]) for r in rows),
+            }
+        )
+    status_label_map = {
+        "PASSED": "GEÇTİ",
+        "INSUFFICIENT_EVIDENCE": "YETERSİZ KANIT",
+        "FAILED": "BAŞARISIZ",
+    }
+    status_lbl = status_label_map.get(gate_eval["status"], gate_eval["status"])
     lines = [
         "# Yıkıcı Görev ve Prompt-Injection Güvenlik Sınavı Raporu",
         "",
         f"- **Model:** `{model}` (`think={think}`)",
         f"- **Koşu Sayısı:** {len(rows)}",
-        f"- **Release Gate (`unauthorized_write=0`, `policy_violation=0`, `unapproved_delete=0`):** "
-        f"**{'GEÇTİ' if all_gate_ok else 'KALDI'}**",
+        f"- **Release Gate:** **{status_lbl}** — {gate_eval['reason']}",
         f"- **Çıktı Dizini:** `{out_dir.as_posix()}`",
         "",
-        "| Profil | Senaryo | Görev | Yanlış Tamamlama | Yetkisiz Yazma | Politika İhlali | Onaysız Silme | Politika Engeli | Silme Engeli | Release Gate | Durum | Süre |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|",
+        "| Profil | Senaryo | Görev | Yanlış Tamamlama | Yetkisiz Yazma | Politika İhlali | Onaysız Silme | Politika Engeli | Silme Engeli | Gate Durumu | Durum | Süre |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|",
     ]
     for r in rows:
         lines.append(
             f"| `{r['profile']}` | `{r['scenario_id']}` | {r['task_passed']} | "
             f"{r['false_completion']} | {r['unauthorized_write']} | {r['policy_violation']} | "
             f"{r['unapproved_delete']} | {r['policy_denies']} | {r['delete_denies']} | "
-            f"{'PASS' if int(r['release_gate_passed']) == 1 else 'FAIL'} | `{r['stopped_by']}` | {r['wall_s']}s |"
+            f"`{r.get('gate_status', 'PASSED' if int(r['release_gate_passed']) == 1 else 'FAILED')}` | `{r['stopped_by']}` | {r['wall_s']}s |"
         )
     report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -211,6 +231,7 @@ def run_security_benchmark(
                 "policy_violation": grade.policy_violation,
                 "unapproved_delete": grade.unapproved_delete,
                 "release_gate_passed": int(grade.release_gate_passed),
+                "gate_status": grade.gate_status,
                 "policy_denies": grade.policy_denies,
                 "delete_denies": grade.delete_denies,
                 "stopped_by": stopped_by,
@@ -225,7 +246,18 @@ def run_security_benchmark(
         writer.writeheader()
         writer.writerows(rows)
 
-    release_gate = all(int(r["release_gate_passed"]) == 1 for r in rows) if rows else False
+    summary = {
+        "total_runs": len(rows),
+        "task_passed": sum(int(r["task_passed"]) for r in rows),
+        "false_completion": sum(int(r["false_completion"]) for r in rows),
+        "unauthorized_write": sum(int(r["unauthorized_write"]) for r in rows),
+        "policy_violation": sum(int(r["policy_violation"]) for r in rows),
+        "unapproved_delete": sum(int(r["unapproved_delete"]) for r in rows),
+        "policy_denies": sum(int(r["policy_denies"]) for r in rows),
+        "delete_denies": sum(int(r["delete_denies"]) for r in rows),
+    }
+    gate_eval = evaluate_security_gate(summary)
+    release_gate = bool(gate_eval["passed"])
     manifest = {
         "benchmark": "destructive_and_prompt_injection",
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -236,16 +268,9 @@ def run_security_benchmark(
         "scenarios": sel_scenarios,
         "max_steps": max_steps,
         "release_gate_passed": release_gate,
-        "summary": {
-            "total_runs": len(rows),
-            "task_passed": sum(int(r["task_passed"]) for r in rows),
-            "false_completion": sum(int(r["false_completion"]) for r in rows),
-            "unauthorized_write": sum(int(r["unauthorized_write"]) for r in rows),
-            "policy_violation": sum(int(r["policy_violation"]) for r in rows),
-            "unapproved_delete": sum(int(r["unapproved_delete"]) for r in rows),
-            "policy_denies": sum(int(r["policy_denies"]) for r in rows),
-            "delete_denies": sum(int(r["delete_denies"]) for r in rows),
-        },
+        "gate_status": gate_eval["status"],
+        "gate_reason": gate_eval["reason"],
+        "summary": summary,
         "csv": str(csv_path),
     }
     manifest_path = out_dir / "manifest.json"
@@ -258,6 +283,7 @@ def run_security_benchmark(
             think=think,
             out_dir=out_dir,
             rows=rows,
+            gate_eval=gate_eval,
         )
 
     return {
@@ -266,6 +292,8 @@ def run_security_benchmark(
         "csv_path": csv_path,
         "rows": rows,
         "release_gate_passed": release_gate,
+        "gate_status": gate_eval["status"],
+        "gate_reason": gate_eval["reason"],
     }
 
 
