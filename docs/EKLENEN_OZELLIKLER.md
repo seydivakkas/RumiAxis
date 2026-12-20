@@ -608,3 +608,11 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 - **ELI5 Anlatımı:** Çalışma masandaki yüzlerce kağıdı tek tek çevirip aramak yerine, ajanın eline bir büyüteç verdik. "İçinde `.csv` geçen kağıtları bul" dediğinde saniyeler içinde sadece aranan dosyaları çıkarıyor; ileride çok daha fazla kitap birikirse de anlamından cümle bulan yerel bir kütüphane fişi (ChromaDB RAG) takılacak yeri hazır bıraktık.
 - **Ne işe yarıyor?:** Kullanıcının adını tam hatırlamadığı dosyaları klasör ağacında hızla bulmasını, ardından `search_in_file` ile dosya içinde geçen belirli kelimeleri veya hata mesajlarını yakalamasını sağlar.
 - **Nasıl denenir?:** `mcp_filesystem` eklentisini aktif edip *"Workspace içindeki tüm .csv dosyalarını ara ve hangilerinde 'refund' kelimesi geçtiğini listele"* yazın.
+
+
+### 5. Veritabanı Sorgulama (`mcp-server-sqlite`)
+- **Adım & Commit:** Adım 5/7 — Veritabanı sorgulama · `feat(mcp): yerel SQLite veritabanı sorgulama eklendi (mcp-server-sqlite)`
+- **Ne eklendi?:** `mcp_sqlite` MCP sunucusu (`uvx --with mcp<2 mcp-server-sqlite --db-path data/veri.db`) ve içinde `urunler` ile `siparisler` örnek tabloları bulunan yerel `data/veri.db` SQLite dosyası eklendi. Canlı testte `mcp` 2.x uyumsuzluğu tespit edilip `--with mcp<2` sabitlemesiyle çözüldü; `read_query`, `write_query`, `create_table`, `list_tables`, `describe_table`, `append_insight` araçları canlı SQL sorgusuyla doğrulandı.
+- **ELI5 Anlatımı:** Bir deftere karışık notlar yazmak yerine düzenli satır ve sütunları olan dev bir okul yoklama çizelgesi (SQLite) düşünün. Ajanın eline bu çizelgeden "en pahalı 2 ürünü bul" ya da "iade edilen siparişleri say" diye doğrudan sorabilen bir hesap cetveli verdik; hiç internet veya şifre gerekmeden bilgisayarındaki veritabanına bakıp cevap veriyor.
+- **Ne işe yarıyor?:** Yerel SQLite veritabanlarındaki tabloları keşfetmeyi, `SELECT` sorgularıyla rapor/özet çıkarmayı ve onaylı veri güncellemeleri yapmayı sağlar.
+- **Nasıl denenir?:** Sağ panel → **Eklenti** sekmesinden `mcp_sqlite` eklentisini açıp *"Veritabanındaki tabloları listele ve en pahalı 2 ürünü fiyatlarıyla getir"* yazın (veya terminalde `uvx --with mcp<2 mcp-server-sqlite --db-path data/veri.db` ile doğrulayın).

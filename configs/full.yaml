@@ -130,3 +130,16 @@ mcp_servers:
   #   command: ["uvx", "chroma-mcp", "--client-type", "persistent", "--data-dir", "${root}/experiments/results/chroma_db"]
   #   tokens_estimate: 680
   #   default_risk: read_only
+  - name: mcp_sqlite
+    summary: Yerel SQLite (data/veri.db) veritabanında SQL sorgulama ve şema inceleme (mcp-server-sqlite)
+    command: ["uvx", "--with", "mcp<2", "mcp-server-sqlite", "--db-path", "${root}/data/veri.db"]
+    tokens_estimate: 540
+    default_risk: exec_or_external
+    enforce_fs_policy: false
+    tool_risk_overrides:
+      read_query: read_only
+      list_tables: read_only
+      describe_table: read_only
+      write_query: workspace_write
+      create_table: workspace_write
+      append_insight: workspace_write
