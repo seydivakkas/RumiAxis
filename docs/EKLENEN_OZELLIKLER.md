@@ -624,3 +624,11 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 - **ELI5 Anlatımı:** Şirket kütüphanesi kilitli ve giriş için özel kimlik kartı (API anahtarı/OAuth) istiyor. Biz kart peşinde koşmak yerine, kendi belgelerimizin bir kopyasını odamızdaki düzenli "Arşiv Klasörü"ne (`docs/archive/`) koyduk; ajan artık internet veya şifre istemeden bu raftaki tüm dokümanları okuyup arayabiliyor.
 - **Ne işe yarıyor?:** Dışa aktarılan Notion sayfaları, şirket rehberleri, proje raporları ve Markdown/PDF notları arasında tamamen yerel ve gizli şekilde arama ve özetleme yapmayı sağlar.
 - **Nasıl denenir?:** Bir Markdown notunuzu `docs/archive/` içine koyun, sağ panel → **Eklenti** sekmesinden `mcp_docs_archive` eklentisini açın ve *"docs arşivindeki Markdown belgelerini listele ve CANLI_DEMO_SENARYOLARI.md dosyasının başlıklarını çıkar"* yazın.
+
+
+### 7. Harita ve Konum (`geocode-mcp` — OSM Nominatim)
+- **Adım & Commit:** Adım 7/7 — Harita ve konum · `feat(mcp): harita ve konum çevirisi eklendi (geocode-mcp)`
+- **Ne eklendi?:** `mcp_geocode` MCP sunucusu (`uvx --with mcp<2 geocode-mcp`, OpenStreetMap Nominatim tabanlı). Canlı el sıkışma testinde `mcp` 2.x uyumsuzluğu tespit edilip `--with mcp<2` sabitlemesiyle `get_coordinates` aracı doğrulandı. (Not: Bu araç adres–koordinat çevirisi yapar; ileride "yakınımdaki eczaneler/kafeler" gibi Overpass API tabanlı yakın yer sorguları gerekirse yine API anahtarsız `openstreetmap-mcp-server` eklenebilir.)
+- **ELI5 Anlatımı:** Bir arkadaşın sana "Konya Mevlana Müzesi nerede?" dediğinde dünya küresi üzerinde parmağınla tam enlem-boylam noktasını gösterebilen ücretsiz bir atlas verdik. Ajan adres adını alıp koordinata çevirebiliyor; üstelik hiçbir harita şirketi üyeliği veya kartı istemiyor. İleride "çevredeki parkları bul" gibi yakın yer araması gerekirse aynı açık haritanın `openstreetmap-mcp-server` eklentisi de eklenebilir.
+- **Ne işe yarıyor?:** Şehir, semt veya açık adres metinlerini enlem/boylam koordinatlarına çevirerek konum tabanlı raporlar, rota/mesafe hesaplamaları ve veri zenginleştirme görevlerini çözer.
+- **Nasıl denenir?:** Sağ panel → **Eklenti** sekmesinden `mcp_geocode` eklentisini açıp *"Konya Mevlana Müzesi'nin enlem ve boylam koordinatlarını bul"* yazın (veya terminalde `uvx --with mcp<2 geocode-mcp` ile doğrulayın).

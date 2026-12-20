@@ -161,3 +161,9 @@ mcp_servers:
       search_files: read_only
       get_file_info: read_only
       list_allowed_directories: read_only
+  - name: mcp_geocode
+    summary: OpenStreetMap Nominatim ile API anahtarsız adres-koordinat çevirisi (geocode-mcp)
+    command: ["uvx", "--with", "mcp<2", "geocode-mcp"]
+    tokens_estimate: 260
+    default_risk: exec_or_external
+    enforce_fs_policy: false
