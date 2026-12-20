@@ -647,3 +647,14 @@ Bir keşif çantası düşün: İçinde 7 farklı alet var ve hiçbiri için üy
 | 5 | `6fa1283` | `mcp_sqlite` | Okul yoklama çizelgesi | Yerel `data/veri.db` içindeki tablolara SQL soruları sorar (`uvx --with mcp<2 mcp-server-sqlite`). |
 | 6 | `4e601ad` | `mcp_docs_archive` | Odadaki arşiv rafı | Bulut şifresi olmadan `docs/` ve `docs/archive/` klasöründeki belgelerde arama yapar. |
 | 7 | `6a6856d` | `mcp_geocode` | Ücretsiz dünya atlası | Adres adını enlem–boylam koordinatına çevirir (`uvx --with mcp<2 geocode-mcp`). |
+
+
+---
+
+## Ölümcül 4 Açığın Kapatılması (Sertleştirme Turu)
+
+### Açık 1/4 — MCP Timeout Koruması ve Kalıcı Süreç Havuzu (`McpClientPool`)
+- **Eskiden ne sorun vardı?** `StdioMcpClient` içinde yanıt okuma (`stdout.readline()`) sonsuz bekliyordu; DuckDuckGo veya harita sunucusu takılsa bütün ajan oturumu sonsuza kadar donuyordu. Ayrıca her mesajda `npx`/`uvx` sıfırdan açılıp kapatıldığı için her soruda saniyelerce soğuk başlatma bekleniyordu.
+- **Neyi nasıl düzelttik?** `StdioMcpClient` içine arka plan okuyucu thread + kuyruk tabanlı sert `timeout_s` (varsayılan `30s`) ekledik; süre dolunca asılı süreç öldürülüp `TimeoutError` dönüyor. Ayrıca thread-safe `McpClientPool` ile aktif MCP süreçlerini sıcak tutup sunucu kapanırken (`lifespan`) tek seferde temizce kapatıyoruz.
+- **Artık ne işimize yarıyor?** Yavaş veya yanıt vermeyen bir MCP sunucusu artık oturumu kilitleyemiyor ve ikinci mesajda `npx`/`uvx` beklemeden anında yanıt alınıyor.
+- **Dokunulan dosyalar:** `src/rumiaxis/extensions/mcp_bridge.py`, `src/rumiaxis/web/runtime.py`, `src/rumiaxis/web/runner.py`, `src/rumiaxis/frontends/server.py`, `tests/test_hardening_step1_mcp_timeout_pool.py`.

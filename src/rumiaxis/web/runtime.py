@@ -12,6 +12,7 @@ from rumiaxis.core.interfaces import LLMClient, RunContext
 from rumiaxis.core.registry import ToolRegistry
 from rumiaxis.core.triggers import TriggerManager
 from rumiaxis.extensions.fs_core import FsCoreExtension
+from rumiaxis.extensions.mcp_bridge import McpClientPool
 from rumiaxis.extensions.memory_fts import MemoryExtension
 from rumiaxis.extensions.shell_sandbox import (
     DEFAULT_DOCKER_IMAGE,
@@ -129,6 +130,9 @@ class SessionManager:
         self.sessions = SessionStoreService(self)
         self.runner = TaskRunner(self)
         self.recipes = RecipesService(self)
+        self.mcp_pool = McpClientPool(
+            default_timeout_s=float(web_cfg.get("mcp_timeout_s", 30.0))
+        )
         self.hub = Hub(self.build_snapshot)
         self._ext_catalog_meta = self._compute_ext_catalog_meta()
         self.triggers = TriggerManager(
@@ -140,6 +144,10 @@ class SessionManager:
             ),
         )
         self.sessions.load_sessions()
+
+    def close_resources(self) -> None:
+        """Sunucu kapanırken havuzdaki tüm sıcak MCP süreçlerini temizce kapatır."""
+        self.mcp_pool.close_all()
 
     @property
     def _sessions(self) -> dict[str, WebSession]:

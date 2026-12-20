@@ -226,6 +226,7 @@ def create_app(
                 with contextlib.suppress(asyncio.CancelledError):
                     await scheduler_task
             manager.trigger_scheduler_running = False
+            manager.close_resources()
             manager.hub.set_loop(None)
 
     app = FastAPI(title="RumiAxis v2 — Goose UX", lifespan=lifespan)

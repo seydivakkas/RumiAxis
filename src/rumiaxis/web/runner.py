@@ -271,6 +271,8 @@ class TaskRunner:
                         )
                         for arg in raw_cmd
                     ]
+                    timeout_s = float(mc.get("timeout_s", 30.0))
+                    pooled_client = m.mcp_pool.acquire(resolved_cmd, timeout_s=timeout_s)
                     mext = McpBridgeExtension(
                         name=str(mc["name"]),
                         command=resolved_cmd,
@@ -280,6 +282,8 @@ class TaskRunner:
                         tool_risk_overrides=mc.get("tool_risk_overrides") or None,
                         default_risk=mc.get("default_risk", "exec_or_external"),
                         enforce_fs_policy=bool(mc.get("enforce_fs_policy", True)),
+                        client=pooled_client,
+                        timeout_s=timeout_s,
                     )
                     mcp_exts.append(mext)
                     ext_mgr.register(mext)
