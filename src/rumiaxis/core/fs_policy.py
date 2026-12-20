@@ -272,7 +272,17 @@ class FilesystemPolicy:
             return None, expanded, True
 
         # Varsayılan: workspace göreli yolu
-        return self._mounts_by_name["workspace"], cleaned, False
+        # 4B/8B modeller bazen "workspace/foo.txt" önekini tekrarlar; aktif kök zaten
+        # "workspace" ise ve içinde gerçek bir "workspace/" alt klasörü yoksa tekilleştir.
+        ws_mount = self._mounts_by_name["workspace"]
+        norm_rel = cleaned.replace("\\", "/")
+        if (
+            (norm_rel == "workspace" or norm_rel.startswith("workspace/"))
+            and ws_mount.root.name.lower() == "workspace"
+            and not (ws_mount.root / "workspace").exists()
+        ):
+            return ws_mount, norm_rel[len("workspace") :].lstrip("/"), False
+        return ws_mount, cleaned, False
 
     @staticmethod
     def _has_traversal_segment(raw_subpath: str) -> bool:
