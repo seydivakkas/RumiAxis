@@ -579,7 +579,7 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 ## API Anahtarsız MCP Araçları (7 Adımlı Kurulum)
 
 ### 1. Web Arama (`duckduckgo-mcp-server`)
-- **Adım & Commit:** Adım 1/7 — Web arama · `feat(mcp): web arama eklendi (duckduckgo-mcp-server)`
+- **Adım & Commit:** Adım 1/7 — Web arama · `6224517` (`feat(mcp): web arama eklendi (duckduckgo-mcp-server)`)
 - **Ne eklendi?:** `mcp_web_search` MCP sunucusu (`uvx duckduckgo-mcp-server`). Canlı el sıkışma testiyle `search`, `fetch_content`, `expand_link` araçları doğrulandı. Not: API anahtarı istemez ancak çok sık art arda istek atılırsa DuckDuckGo hız sınırı (rate limit) uygulayabilir.
 - **ELI5 Anlatımı:** Ajanın odasında ansiklopedi vardı ama penceresi kapalıydı; dışarıda bugün ne olduğunu göremiyordu. Ona kart/şifre istemeyen ücretsiz bir dürbün (DuckDuckGo) verdik; artık merak ettiği bir konuyu dışarıya bakıp sorabiliyor. Sadece aynı anda çok hızlı soru sorarsa "biraz nefes al" diye kısa bir bekleme (rate limit) isteyebilir.
 - **Ne işe yarıyor?:** Kullanıcının güncel teknoloji haberleri, kütüphane sürüm bilgileri veya internetteki açık dokümanları arama isteklerini API anahtarı olmadan yanıtlar.
@@ -587,7 +587,7 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 
 
 ### 2. Web Sayfası Okuma (`mcp-server-fetch`)
-- **Adım & Commit:** Adım 2/7 — Web sayfası okuma · `feat(mcp): web sayfası okuma eklendi (mcp-server-fetch)`
+- **Adım & Commit:** Adım 2/7 — Web sayfası okuma · `5f25957` (`feat(mcp): web sayfası okuma eklendi (mcp-server-fetch)`)
 - **Ne eklendi?:** `mcp_web_fetch` MCP sunucusu (`uvx mcp-server-fetch`). Kendi `StdioMcpClient` köprümüzle `fetch` aracı canlı doğrulandı. (Not: 1. adımdaki `duckduckgo-mcp-server` içinde de benzer işi yapan `fetch_content` aracı bulunur; ancak `mcp-server-fetch` sayfayı temiz Markdown'a çevirip parçalı okuma yaptığı için uzun dokümanlarda çok daha kontrollüdür.)
 - **ELI5 Anlatımı:** Bir önceki adımda kütüphanede kitabın adını bulmayı öğrendik, şimdi o kitabın kapağını açıp içindeki sayfayı gerçekten okuyabiliyoruz. Ajanın eline sadece adresini verdiğin web sayfasını sade bir not defterine çevirip okuyan bir okuma gözlüğü verdik.
 - **Ne işe yarıyor?:** Kullanıcının paylaştığı bir makale, dokümantasyon veya blog bağlantısının içeriğini API anahtarsız çekip özetler, içindeki kod örneklerini veya kuralları çıkarır.
@@ -595,7 +595,7 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 
 
 ### 3. Dosya Okuma (`@modelcontextprotocol/server-filesystem`)
-- **Adım & Commit:** Adım 3/7 — Dosya okuma · `feat(mcp): güvenli dosya okuma eklendi (server-filesystem)`
+- **Adım & Commit:** Adım 3/7 — Dosya okuma · `882020b` (`feat(mcp): güvenli dosya okuma eklendi (server-filesystem)`)
 - **Ne eklendi?:** `mcp_filesystem` MCP sunucusu (`npx -y @modelcontextprotocol/server-filesystem ${workspace}`). Sadece aktif çalışma klasörüne (`${workspace}`) erişim sınırı tanımlandı ve çift katmanlı koruma için RumiAxis `FilesystemPolicy` (`enforce_fs_policy: true`) devrede bırakıldı; canlı testte `read_file`, `read_text_file`, `read_multiple_files`, `list_directory`, `directory_tree`, `list_allowed_directories` araçları doğrulandı.
 - **ELI5 Anlatımı:** Misafire bütün evin anahtarını vermek yerine sadece çalışma masasının çekmecesini açmasına izin veriyoruz. Ajan bu araçla yalnızca izin verdiğimiz klasördeki notları ve dosyaları okuyabiliyor; o klasörün dışındaki hiçbir odaya veya gizli dosyalara (`.env`, `~/.ssh`) uzanamıyor.
 - **Ne işe yarıyor?:** Aktif workspace içindeki tekli veya çoklu dosyaları standart MCP protokolüyle okumayı, klasör ağacını (`directory_tree`) çıkarmayı ve dosya boyut/meta bilgilerini incelemeyi sağlar.
@@ -603,7 +603,7 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 
 
 ### 4. Dosya Arama (`@modelcontextprotocol/server-filesystem` + Yerel RAG Notu)
-- **Adım & Commit:** Adım 4/7 — Dosya arama · `feat(mcp): dosya arama yapılandırması ve yerel RAG notu eklendi`
+- **Adım & Commit:** Adım 4/7 — Dosya arama · `4dd4c67` (`feat(mcp): dosya arama yapılandırması ve yerel RAG notu eklendi`)
 - **Ne eklendi?:** Mevcut `mcp_filesystem` (`npx -y @modelcontextprotocol/server-filesystem ${workspace}`) yapılandırmasında `search_files` aracı açıkça `read_only` olarak tanımlandı, canlı `search_files` testiyle `demo_workspace` içindeki `.csv` dosyaları doğrulandı; ayrıca dosya içi kelime arama (`search_in_file` + `read_lines`) ve ileride anlamsal (RAG) arama için yerel ChromaDB (`uvx chroma-mcp`) geçiş kılavuzu (`docs/MCP_DOSYA_ARAMA_VE_RAG.md` ve `configs/full.yaml` şablonu) belgelendi.
 - **ELI5 Anlatımı:** Çalışma masandaki yüzlerce kağıdı tek tek çevirip aramak yerine, ajanın eline bir büyüteç verdik. "İçinde `.csv` geçen kağıtları bul" dediğinde saniyeler içinde sadece aranan dosyaları çıkarıyor; ileride çok daha fazla kitap birikirse de anlamından cümle bulan yerel bir kütüphane fişi (ChromaDB RAG) takılacak yeri hazır bıraktık.
 - **Ne işe yarıyor?:** Kullanıcının adını tam hatırlamadığı dosyaları klasör ağacında hızla bulmasını, ardından `search_in_file` ile dosya içinde geçen belirli kelimeleri veya hata mesajlarını yakalamasını sağlar.
@@ -611,7 +611,7 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 
 
 ### 5. Veritabanı Sorgulama (`mcp-server-sqlite`)
-- **Adım & Commit:** Adım 5/7 — Veritabanı sorgulama · `feat(mcp): yerel SQLite veritabanı sorgulama eklendi (mcp-server-sqlite)`
+- **Adım & Commit:** Adım 5/7 — Veritabanı sorgulama · `6fa1283` (`feat(mcp): yerel SQLite veritabanı sorgulama eklendi (mcp-server-sqlite)`)
 - **Ne eklendi?:** `mcp_sqlite` MCP sunucusu (`uvx --with mcp<2 mcp-server-sqlite --db-path data/veri.db`) ve içinde `urunler` ile `siparisler` örnek tabloları bulunan yerel `data/veri.db` SQLite dosyası eklendi. Canlı testte `mcp` 2.x uyumsuzluğu tespit edilip `--with mcp<2` sabitlemesiyle çözüldü; `read_query`, `write_query`, `create_table`, `list_tables`, `describe_table`, `append_insight` araçları canlı SQL sorgusuyla doğrulandı.
 - **ELI5 Anlatımı:** Bir deftere karışık notlar yazmak yerine düzenli satır ve sütunları olan dev bir okul yoklama çizelgesi (SQLite) düşünün. Ajanın eline bu çizelgeden "en pahalı 2 ürünü bul" ya da "iade edilen siparişleri say" diye doğrudan sorabilen bir hesap cetveli verdik; hiç internet veya şifre gerekmeden bilgisayarındaki veritabanına bakıp cevap veriyor.
 - **Ne işe yarıyor?:** Yerel SQLite veritabanlarındaki tabloları keşfetmeyi, `SELECT` sorgularıyla rapor/özet çıkarmayı ve onaylı veri güncellemeleri yapmayı sağlar.
@@ -619,7 +619,7 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 
 
 ### 6. Dokümanlarda Arama (Yerel Arşiv + `filesystem` / `sqlite`)
-- **Adım & Commit:** Adım 6/7 — Dokümanlarda arama · `feat(mcp): yerel doküman arşivi araması eklendi (docs filesystem)`
+- **Adım & Commit:** Adım 6/7 — Dokümanlarda arama · `4e601ad` (`feat(mcp): yerel doküman arşivi araması eklendi (docs filesystem)`)
 - **Ne eklendi?:** Bulut API anahtarı veya OAuth gerektiren Notion/Confluence bağlantıları yerine yerel arşiv klasörü (`docs/archive/README.md`) oluşturuldu, `configs/full.yaml` içinde `docs_archive` salt-okunur (`ro`) mount'u ve `mcp_docs_archive` (`npx -y @modelcontextprotocol/server-filesystem ${root}/docs`) sunucusu tanımlandı. Canlı `search_files` kontrolüyle `docs/` altındaki Markdown belgeleri başarıyla listelendi. (Yapısal belge dizini gerektiğinde yerel `mcp_sqlite` ile birlikte kullanılabilir.)
 - **ELI5 Anlatımı:** Şirket kütüphanesi kilitli ve giriş için özel kimlik kartı (API anahtarı/OAuth) istiyor. Biz kart peşinde koşmak yerine, kendi belgelerimizin bir kopyasını odamızdaki düzenli "Arşiv Klasörü"ne (`docs/archive/`) koyduk; ajan artık internet veya şifre istemeden bu raftaki tüm dokümanları okuyup arayabiliyor.
 - **Ne işe yarıyor?:** Dışa aktarılan Notion sayfaları, şirket rehberleri, proje raporları ve Markdown/PDF notları arasında tamamen yerel ve gizli şekilde arama ve özetleme yapmayı sağlar.
@@ -627,8 +627,23 @@ RumiAxis'i bir **mutfak robotu** ya da **küçük bir uçak** gibi düşün. Bu 
 
 
 ### 7. Harita ve Konum (`geocode-mcp` — OSM Nominatim)
-- **Adım & Commit:** Adım 7/7 — Harita ve konum · `feat(mcp): harita ve konum çevirisi eklendi (geocode-mcp)`
+- **Adım & Commit:** Adım 7/7 — Harita ve konum · `6a6856d` (`feat(mcp): harita ve konum çevirisi eklendi (geocode-mcp)`)
 - **Ne eklendi?:** `mcp_geocode` MCP sunucusu (`uvx --with mcp<2 geocode-mcp`, OpenStreetMap Nominatim tabanlı). Canlı el sıkışma testinde `mcp` 2.x uyumsuzluğu tespit edilip `--with mcp<2` sabitlemesiyle `get_coordinates` aracı doğrulandı. (Not: Bu araç adres–koordinat çevirisi yapar; ileride "yakınımdaki eczaneler/kafeler" gibi Overpass API tabanlı yakın yer sorguları gerekirse yine API anahtarsız `openstreetmap-mcp-server` eklenebilir.)
 - **ELI5 Anlatımı:** Bir arkadaşın sana "Konya Mevlana Müzesi nerede?" dediğinde dünya küresi üzerinde parmağınla tam enlem-boylam noktasını gösterebilen ücretsiz bir atlas verdik. Ajan adres adını alıp koordinata çevirebiliyor; üstelik hiçbir harita şirketi üyeliği veya kartı istemiyor. İleride "çevredeki parkları bul" gibi yakın yer araması gerekirse aynı açık haritanın `openstreetmap-mcp-server` eklentisi de eklenebilir.
 - **Ne işe yarıyor?:** Şehir, semt veya açık adres metinlerini enlem/boylam koordinatlarına çevirerek konum tabanlı raporlar, rota/mesafe hesaplamaları ve veri zenginleştirme görevlerini çözer.
 - **Nasıl denenir?:** Sağ panel → **Eklenti** sekmesinden `mcp_geocode` eklentisini açıp *"Konya Mevlana Müzesi'nin enlem ve boylam koordinatlarını bul"* yazın (veya terminalde `uvx --with mcp<2 geocode-mcp` ile doğrulayın).
+
+
+### 7 Commit'in Tek Bakışta ELI5 Özeti
+
+Bir keşif çantası düşün: İçinde 7 farklı alet var ve hiçbiri için üyelik kartı, şifre ya da paralı bilet (API anahtarı / OAuth) gerekmiyor. Ajan hepsini birden sırtına alıp yorulmuyor (8K bağlam bütçesini şişirmiyor); sadece o an hangisine ihtiyacı varsa sağ paneldeki **Eklenti** sekmesinden çekip kullanıyor:
+
+| Sıra | Commit | Araç | ELI5 Benzetmesi | Somut İşlevi |
+|---|---|---|---|---|
+| 1 | `6224517` | `mcp_web_search` | Ücretsiz dürbün | DuckDuckGo ile anahtarsız web araması yapar (`uvx duckduckgo-mcp-server`). |
+| 2 | `5f25957` | `mcp_web_fetch` | Okuma gözlüğü | Verilen web adresini temiz Markdown metnine çevirip okur (`uvx mcp-server-fetch`). |
+| 3 | `882020b` | `mcp_filesystem` | Tek çekmece anahtarı | Yalnızca izinli workspace klasöründeki dosyaları okur/listeler (`@modelcontextprotocol/server-filesystem`). |
+| 4 | `4dd4c67` | `mcp_filesystem` (`search_files`) | Büyüteç + RAG yuvası | Klasör içinde desenle dosya arar; ileride yerel ChromaDB RAG bağlanacak rehberi sunar. |
+| 5 | `6fa1283` | `mcp_sqlite` | Okul yoklama çizelgesi | Yerel `data/veri.db` içindeki tablolara SQL soruları sorar (`uvx --with mcp<2 mcp-server-sqlite`). |
+| 6 | `4e601ad` | `mcp_docs_archive` | Odadaki arşiv rafı | Bulut şifresi olmadan `docs/` ve `docs/archive/` klasöründeki belgelerde arama yapar. |
+| 7 | `6a6856d` | `mcp_geocode` | Ücretsiz dünya atlası | Adres adını enlem–boylam koordinatına çevirir (`uvx --with mcp<2 geocode-mcp`). |
